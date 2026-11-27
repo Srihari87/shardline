@@ -19,7 +19,7 @@ jobs:
 
   macos:
     # The pread backend and all engine logic must also work on macOS.
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Sanitizer build, tests, crash test and benchmark smoke (pread)
