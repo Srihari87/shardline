@@ -15,56 +15,91 @@ directories.
 
 ## L1: the storage engine
 
-### Write path (today)
+### Directory layout
+
+```
+mydb/
+  wal-000007.log   write-ahead log for the current memtable
+  000006.sst       immutable sorted tables; a higher number is newer
+  000004.sst
+  000002.sst
+```
+
+WALs and SSTables share one increasing file number, so numbers also give the
+order in which things happened.
+
+### Write path
 
 ```
 Put(key, value)
   │
-  ├─▶ 1. encode a WAL record (CRC-32 + length + type + key + value)
-  ├─▶ 2. write it at the end of wal.log     (IoBackend::write_batch)
-  ├─▶ 3. fdatasync, if Options::sync         (IoBackend::sync)
-  └─▶ 4. insert into the memtable (std::map) and return OK
+  ├─▶ 1. append a WAL record (CRC-32 + length + type + key + value)
+  ├─▶ 2. fdatasync, if Options::sync
+  ├─▶ 3. insert into the memtable (std::map)
+  └─▶ 4. memtable over Options::memtable_bytes (4 MiB)? ──▶ flush
 ```
 
-A write is visible only after step 2 (and durable after step 3). If the
-process dies before step 4, recovery replays the record from the log.
+A write is visible only after step 1 (and durable after step 2).
 
-### Read path (today)
+### Flush and log rotation
 
-`Get` looks the key up in the memtable. A tombstone (a key whose latest
-record is a delete) reads as `NotFound`.
+When the memtable is full (or on `DB::Flush()`), it is written out as a new
+SSTable and the log that covered it is retired:
 
-### Write path (phase 1 target: LSM tree)
+1. write every memtable entry (tombstones included) to `N.sst.tmp`, fsync it
+2. rename it to `N.sst`, fsync the directory, so the table is durable
+3. create `wal-M.log` for new writes, fsync the directory
+4. open the new table for reads
+5. delete **every** older WAL, fsync the directory, clear the memtable
+
+Why a crash at any point is safe (recovery is described below):
+
+| Crash during | Left on disk | After recovery |
+|---|---|---|
+| step 1 | `N.sst.tmp`, old WAL | `.tmp` deleted; data replayed from the old WAL |
+| step 2–3 | `N.sst`, old WAL | old WAL replayed into the memtable: same values as `N.sst`, harmless |
+| step 4–5 | `N.sst`, old WAL(s), new WAL | all WALs replayed oldest first; next flush deletes the old ones |
+
+The rule that makes this work: **a WAL older than the newest SSTable never
+survives a flush.** Recovery replays all WALs in file-number order, and the
+next flush deletes every one of them, not just the current one. Otherwise a
+stale log could replay an old value over a newer one sitting in an SSTable
+(`LeftoverOldWalNeverResurrectsOldValues` tests exactly this).
+
+### Recovery (`DB::Open`)
+
+1. delete `*.tmp` files (an SSTable whose flush never finished)
+2. open every SSTable, newest first
+3. replay every WAL into the memtable in file-number order; keep appending to
+   the newest one; remember the others so the next flush deletes them
+
+### Read path
 
 ```
-memtable full ──▶ flush to an immutable, sorted SSTable file ──▶ new empty memtable
-                                                                  └─▶ old WAL segment deleted
+Get(key)
+  memtable ──▶ newest SSTable ──▶ ... ──▶ oldest SSTable ──▶ NotFound
+     │               │
+     found / tombstone stops the search
+```
+
+Each SSTable answers found / deleted / absent with at most one block read.
+A tombstone stops the search, which is how a delete hides a value in an
+older table.
+
+**Read amplification.** Until compaction exists (phase 3), every flush adds a
+table, and a key that was never written checks every one of them. The crash
+test showed this directly: with a 64 KiB memtable, 40 rounds produced ~800
+tables and verification slowed to a crawl. Each open table also holds a file
+descriptor. Compaction and a table cache fix both.
+
+### Write path (phase 3 target: compaction)
+
+```
 background: compaction merges SSTables, drops overwritten values and tombstones
 ```
 
-Reads then check the memtable, then SSTables newest to oldest, using each
-SSTable's **bloom filter** to skip files that cannot contain the key and its
-**block index** to read only one block.
-
-### WAL record format
-
-All integers little-endian.
-
-| Field | Type | Meaning |
-|---|---|---|
-| `crc32` | u32 | CRC-32 (IEEE) of every byte after the header |
-| `len` | u32 | number of bytes after the header |
-| `type` | u8 | `1` = put, `2` = delete |
-| `klen` | u32 | key length |
-| `vlen` | u32 | value length (0 for delete) |
-| `key` | bytes | |
-| `value` | bytes | |
-
-Recovery reads records in order and stops at the first one that is
-incomplete, has an impossible length, fails its checksum, or has an unknown
-type. Everything from that point is truncated, so a crash in the middle of a
-write (a *torn write*) loses at most that unacknowledged write, and later
-appends never land after garbage.
+With compaction, a manifest file will list the live tables, so that
+replacing several tables with one merged table is a single atomic step.
 
 ### SSTable format
 

@@ -17,10 +17,13 @@ Goal: a correct, crash-safe engine with a pluggable I/O layer.
 - [x] **SSTable format, writer and reader**: data blocks + block index + footer,
       CRC-32 on every block, tombstones, one block read per lookup
       (`engine/src/sstable.cc`, 9 tests per backend)
-- [ ] **Flush**: write the memtable to an SSTable when it fills up
-- [ ] Reads that check memtable → SSTables (newest first)
-- [ ] WAL rotation: a new log per memtable; delete old logs after a flush
-- [ ] Manifest file listing live SSTables (atomic rename for updates)
+- [x] **Flush**: write the memtable to an SSTable when it fills up
+      (tmp file + fsync + rename + directory fsync)
+- [x] Reads that check memtable → SSTables (newest first); tombstones stop the search
+- [x] WAL rotation: a new log per memtable; every older log deleted after a flush
+      (done together with the flush: a flush without it isn't crash-correct)
+- [ ] Manifest file listing live SSTables (atomic rename for updates), needed
+      once compaction replaces several tables at once
 - [ ] Iterator / range scan (merge memtable and SSTables)
 
 Done when: data larger than memory is stored and read back correctly, and
@@ -44,6 +47,9 @@ Measure: throughput and p99 for `pread` vs thread-pool `pread` vs
 
 - [ ] Bloom filters per SSTable (bits per key configurable)
 - [ ] Leveled or tiered compaction in a background thread
+- [ ] Table cache: keep at most N SSTables open (LRU), so the file-descriptor
+      count doesn't grow with the number of tables
+- [ ] Flush in a background thread (writers don't wait for the SSTable write)
 - [ ] Tombstone and overwrite garbage collection
 - [ ] Compare against RocksDB on YCSB workloads A–F
 

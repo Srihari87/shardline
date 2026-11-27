@@ -26,7 +26,7 @@ asynchronous I/O, and later consensus and distributed query execution.
 
 | Layer | What | Status |
 |---|---|---|
-| **L1** | Single-node engine: WAL, memtable, SSTables, recovery, pluggable I/O (`pread` / `io_uring`) | **Phase 1 in progress**: WAL, recovery, memtable, SSTable format (writer + reader), both backends, tests, crash test, benchmark done; memtable flush next |
+| **L1** | Single-node engine: WAL, memtable, SSTables, recovery, pluggable I/O (`pread` / `io_uring`) | **Phase 1 in progress**: WAL, recovery, memtable, SSTables, flush + log rotation, reads across tables, both backends, tests, crash test, benchmark done; range scans next |
 | L2 | Raft replication | planned ([raft/](raft/README.md)) |
 | L3 | Sharding | planned ([shard/](shard/README.md)) |
 | L4 | Distributed queries | planned ([coordinator/](coordinator/README.md)) |
@@ -37,17 +37,24 @@ Full plan with milestones: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 - **Write-ahead log** with per-record CRC-32, torn-write detection, and
   truncation of a damaged tail on recovery.
-- **Recovery**: on open, the WAL is replayed into an in-memory sorted table.
+- **Flush and log rotation**: a full memtable (4 MiB) is written to a new
+  SSTable (tmp file, fsync, rename, directory fsync), then a fresh WAL starts
+  and older ones are deleted, so data can be larger than memory.
+- **Recovery**: on open, leftover `.tmp` files are removed, every SSTable is
+  opened and every WAL is replayed in order. A crash at any point of a flush
+  recovers to the right data.
+- **Reads**: memtable first, then SSTables newest to oldest; a tombstone
+  stops the search.
 - **`DB` API**: `Put`, `Get`, `Delete`, safe to call from multiple threads.
 - **SSTables**: sorted, immutable files with 4 KiB data blocks, an in-memory
   block index (one block read per lookup), tombstones for deletes, and a
   CRC-32 on every block so damage is reported, never returned as data.
 - **Two I/O backends** behind one interface, selectable at runtime:
   `pread` (one system call per operation) and `io_uring` (Linux).
-- **Tests** run against every backend available on the machine (42 on Linux,
-  23 on macOS), under AddressSanitizer and UBSan.
-- **Crash test**: kills the writer with `SIGKILL` at random moments and checks
-  that every acknowledged write survived.
+- **Tests** run against every backend available on the machine (56 on Linux,
+  30 on macOS), under AddressSanitizer and UBSan.
+- **Crash test**: kills the writer with `SIGKILL` at random moments, including
+  in the middle of flushes, and checks that every acknowledged write survived.
 - **Benchmark** with p50 / p99 / p99.9 latency.
 
 ## First finding: naive io_uring is slower
@@ -60,6 +67,10 @@ Release build, Linux container on an Apple M-series laptop, 100-byte values
 |---|---|---|---|
 | `pread`    | ~1 µs (1.0M ops/s) | ~430 µs | ~0.3 µs |
 | `io_uring` | ~20 µs (49K ops/s) | ~510 µs | ~0.3 µs |
+
+Once data is flushed, reads come from SSTables: about 19 µs with `pread`
+and 63 µs with single `io_uring` reads (details in
+[docs/results/](docs/results/)).
 
 Submitting **one small buffered write at a time** through io_uring and waiting
 for it costs ~20× more than a plain `pwrite`: for buffered writes to regular

@@ -14,6 +14,8 @@ docker build -q -t "$IMAGE" -f docker/Dockerfile.dev docker >/dev/null
 
 # seccomp=unconfined: Docker's default profile blocks io_uring syscalls.
 FLAGS=(--rm -v "$PWD":/src -w /src --security-opt seccomp=unconfined)
+# pass through settings scripts/check.sh reads
+[ -n "${CRASH_ROUNDS:-}" ] && FLAGS+=(-e "CRASH_ROUNDS=$CRASH_ROUNDS")
 [ -t 0 ] && FLAGS+=(-it)
 
 if [ "$#" -eq 0 ]; then

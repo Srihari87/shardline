@@ -6,28 +6,40 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "uringkv/io_backend.h"
+#include "uringkv/sstable.h"
 #include "uringkv/status.h"
 #include "uringkv/wal.h"
 
 namespace uringkv {
 
 struct Options {
-  std::string dir;              // created if missing
+  std::string dir;                // created if missing
   std::string backend = "pread";  // "pread" or "io_uring"
   // fsync the WAL on every write. Off = faster, but the last writes before a
   // machine crash (not a process crash) can be lost.
   bool sync = true;
+  // Flush the memtable to an SSTable once it holds about this many bytes.
+  size_t memtable_bytes = 4u << 20;
+  size_t block_size = 4096;  // SSTable data block size
 };
 
 // The single-node engine (layer L1).
 //
-// Phase 1 status: writes go to the WAL and an in-memory sorted table. The
-// SSTable flush, compaction and bloom filters described in docs/ROADMAP.md are
-// next; until then all data lives in memory and is rebuilt from the WAL on Open.
+// Directory layout:
+//   wal-NNNNNN.log   write-ahead log for the current memtable (older ones are
+//                    deleted after their data is flushed)
+//   NNNNNN.sst       immutable sorted tables; a higher number is newer
 //
-// Thread safety: all methods may be called concurrently (one mutex for now).
+// Writes go to the WAL and the memtable. When the memtable is full it is
+// flushed to a new SSTable, a fresh WAL is started and older WALs are deleted.
+// Reads check the memtable, then SSTables from newest to oldest; a tombstone
+// stops the search.
+//
+// Thread safety: all methods may be called concurrently. One mutex for now;
+// flushes run inline on the writer that fills the memtable.
 class DB {
  public:
   static Status Open(const Options& options, std::unique_ptr<DB>* out);
@@ -41,20 +53,44 @@ class DB {
   // NotFound if the key is absent or deleted.
   Status Get(std::string_view key, std::string* value) const;
 
-  size_t live_keys() const;
+  // Flush the memtable to an SSTable now (no-op if it is empty).
+  Status Flush();
+
+  // Number of live (not deleted) keys across memtable and SSTables. Reads
+  // every SSTable: for tests and tools, not for production paths.
+  Status CountLiveKeys(size_t* count) const;
+
+  size_t sstable_count() const;
+  size_t memtable_entries() const;
   uint64_t wal_bytes() const;
   std::string_view backend_name() const { return io_->name(); }
 
  private:
+  struct Table {
+    uint64_t number;
+    std::unique_ptr<SstReader> reader;
+  };
+
   DB() = default;
   Status Write(RecordType type, std::string_view key, std::string_view value);
+  Status FlushLocked();
+  Status Recover();
+  std::string WalPath(uint64_t number) const;
+  std::string SstPath(uint64_t number) const;
 
   Options options_;
   std::unique_ptr<IoBackend> io_;
-  std::unique_ptr<Wal> wal_;
   mutable std::mutex mu_;
+
+  std::unique_ptr<Wal> wal_;     // log for the current memtable
+  uint64_t wal_number_ = 0;
+  std::vector<uint64_t> old_wals_;  // replayed on open, deleted at the next flush
+  uint64_t next_number_ = 1;     // next file number (shared by WALs and SSTables)
+
   // value = nullopt is a tombstone: the key was deleted after being written.
   std::map<std::string, std::optional<std::string>, std::less<>> memtable_;
+  size_t memtable_bytes_ = 0;
+  std::vector<Table> tables_;    // newest first
 };
 
 }  // namespace uringkv

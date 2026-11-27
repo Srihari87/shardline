@@ -1,14 +1,63 @@
 #include "uringkv/db.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
 #include <filesystem>
 #include <system_error>
 
 namespace uringkv {
+namespace {
+
+namespace fs = std::filesystem;
+
+// Rough memory cost of one memtable entry (map node + strings).
+constexpr size_t kEntryOverhead = 64;
+
+// Parses "<prefix><digits><suffix>" and returns the number.
+std::optional<uint64_t> ParseNumber(const std::string& name, std::string_view prefix,
+                                    std::string_view suffix) {
+  if (name.size() <= prefix.size() + suffix.size()) return std::nullopt;
+  if (name.compare(0, prefix.size(), prefix) != 0) return std::nullopt;
+  if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) return std::nullopt;
+  const std::string digits = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+  if (digits.empty() || !std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return c >= '0' && c <= '9'; })) return std::nullopt;
+  return std::stoull(digits);
+}
+
+// fsync a directory so that file creations, renames and deletions in it are
+// durable, not just the file contents.
+Status SyncDir(const std::string& dir) {
+  const int fd = ::open(dir.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return Status::FromErrno("open dir " + dir, errno);
+  const int rc = ::fsync(fd);
+  const int err = errno;
+  ::close(fd);
+  return rc == 0 ? Status::OK() : Status::FromErrno("fsync dir " + dir, err);
+}
+
+}  // namespace
+
+std::string DB::WalPath(uint64_t number) const {
+  char name[32];
+  std::snprintf(name, sizeof(name), "wal-%06llu.log", static_cast<unsigned long long>(number));
+  return (fs::path(options_.dir) / name).string();
+}
+
+std::string DB::SstPath(uint64_t number) const {
+  char name[32];
+  std::snprintf(name, sizeof(name), "%06llu.sst", static_cast<unsigned long long>(number));
+  return (fs::path(options_.dir) / name).string();
+}
 
 Status DB::Open(const Options& options, std::unique_ptr<DB>* out) {
   if (options.dir.empty()) return Status::InvalidArgument("Options::dir is empty");
+  if (options.memtable_bytes == 0) return Status::InvalidArgument("memtable_bytes must be > 0");
   std::error_code ec;
-  std::filesystem::create_directories(options.dir, ec);
+  fs::create_directories(options.dir, ec);
   if (ec) return Status::IOError("create " + options.dir + ": " + ec.message());
 
   std::unique_ptr<DB> db(new DB());
@@ -18,26 +67,154 @@ Status DB::Open(const Options& options, std::unique_ptr<DB>* out) {
     return Status::NotSupported("I/O backend '" + options.backend +
                                 "' is not available on this machine");
   }
-
-  const std::string wal_path = (std::filesystem::path(options.dir) / "wal.log").string();
-  Status s = Wal::Open(wal_path, db->io_.get(), &db->wal_);
+  Status s = db->Recover();
   if (!s.ok()) return s;
-
-  // Rebuild the memtable from the log.
-  s = db->wal_->Replay([&](const WalRecord& r) {
-    if (r.type == RecordType::kPut) {
-      db->memtable_.insert_or_assign(r.key, r.value);
-    } else {
-      db->memtable_.insert_or_assign(r.key, std::nullopt);
-    }
-  });
-  if (!s.ok()) return s;
-
   *out = std::move(db);
   return Status::OK();
 }
 
+// Rebuild state from the directory:
+//  - delete *.tmp files (an SSTable whose flush never finished)
+//  - open every SSTable, newest first
+//  - replay every WAL into the memtable, oldest first. Several WALs means a
+//    crash happened during a flush after the new log was created; their data
+//    is the same as or newer than what the SSTables hold, so replaying them
+//    in order is always correct. All but the newest are deleted at the next
+//    flush.
+Status DB::Recover() {
+  std::vector<uint64_t> wals, ssts;
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(options_.dir, ec)) {
+    const std::string name = entry.path().filename().string();
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".tmp") == 0) {
+      fs::remove(entry.path(), ec);
+      continue;
+    }
+    if (auto n = ParseNumber(name, "wal-", ".log")) wals.push_back(*n);
+    else if (auto m = ParseNumber(name, "", ".sst")) ssts.push_back(*m);
+  }
+  if (ec) return Status::IOError("list " + options_.dir + ": " + ec.message());
+
+  uint64_t max_number = 0;
+  for (uint64_t n : wals) max_number = std::max(max_number, n);
+  for (uint64_t n : ssts) max_number = std::max(max_number, n);
+  next_number_ = max_number + 1;
+
+  std::sort(ssts.begin(), ssts.end(), std::greater<>());
+  for (uint64_t n : ssts) {
+    Table t{n, nullptr};
+    Status s = SstReader::Open(SstPath(n), io_.get(), &t.reader);
+    if (!s.ok()) return s;
+    tables_.push_back(std::move(t));
+  }
+
+  auto apply = [this](const WalRecord& r) {
+    memtable_bytes_ += r.key.size() + r.value.size() + kEntryOverhead;
+    if (r.type == RecordType::kPut) {
+      memtable_.insert_or_assign(r.key, r.value);
+    } else {
+      memtable_.insert_or_assign(r.key, std::nullopt);
+    }
+  };
+
+  std::sort(wals.begin(), wals.end());
+  for (size_t i = 0; i < wals.size(); ++i) {
+    std::unique_ptr<Wal> wal;
+    Status s = Wal::Open(WalPath(wals[i]), io_.get(), &wal);
+    if (!s.ok()) return s;
+    s = wal->Replay(apply);
+    if (!s.ok()) return s;
+    if (i + 1 < wals.size()) {
+      old_wals_.push_back(wals[i]);  // closed now, deleted at the next flush
+    } else {
+      wal_ = std::move(wal);  // keep appending to the newest log
+      wal_number_ = wals[i];
+    }
+  }
+
+  if (wal_ == nullptr) {  // fresh database
+    wal_number_ = next_number_++;
+    Status s = Wal::Open(WalPath(wal_number_), io_.get(), &wal_);
+    if (!s.ok()) return s;
+    s = wal_->Replay([](const WalRecord&) {});
+    if (!s.ok()) return s;
+    s = SyncDir(options_.dir);
+    if (!s.ok()) return s;
+  }
+  return Status::OK();
+}
+
 DB::~DB() = default;
+
+// Flush steps, in an order where a crash at any point leaves a directory
+// that Recover() turns back into the right data:
+//  1. write the memtable to N.sst.tmp and fsync it
+//  2. rename it to N.sst and fsync the directory      (now durable)
+//  3. create wal-M.log for new writes, fsync the directory
+//  4. open the new SSTable for reads
+//  5. delete every older WAL (their data is in SSTables now), clear the memtable
+Status DB::FlushLocked() {
+  if (memtable_.empty() && old_wals_.empty()) return Status::OK();
+
+  if (!memtable_.empty()) {
+    const uint64_t sst_number = next_number_++;
+    const std::string path = SstPath(sst_number);
+    const std::string tmp = path + ".tmp";
+    {
+      std::unique_ptr<SstWriter> writer;
+      SstOptions sst_options;
+      sst_options.block_size = options_.block_size;
+      Status s = SstWriter::Create(tmp, io_.get(), sst_options, &writer);
+      if (!s.ok()) return s;
+      for (const auto& [key, value] : memtable_) {
+        s = writer->Add(key, value ? std::optional<std::string_view>(*value) : std::nullopt);
+        if (!s.ok()) return s;
+      }
+      s = writer->Finish();  // fsyncs and closes the file
+      if (!s.ok()) return s;
+    }
+    std::error_code ec;
+    fs::rename(tmp, path, ec);
+    if (ec) return Status::IOError("rename " + tmp + ": " + ec.message());
+    Status s = SyncDir(options_.dir);
+    if (!s.ok()) return s;
+
+    Table table{sst_number, nullptr};
+    s = SstReader::Open(path, io_.get(), &table.reader);
+    if (!s.ok()) return s;
+    tables_.insert(tables_.begin(), std::move(table));
+  }
+
+  // Start a new log, then retire the old ones.
+  const uint64_t new_wal = next_number_++;
+  std::unique_ptr<Wal> wal;
+  Status s = Wal::Open(WalPath(new_wal), io_.get(), &wal);
+  if (!s.ok()) return s;
+  s = wal->Replay([](const WalRecord&) {});
+  if (!s.ok()) return s;
+  s = SyncDir(options_.dir);
+  if (!s.ok()) return s;
+
+  std::vector<uint64_t> retire = old_wals_;
+  retire.push_back(wal_number_);
+  wal_ = std::move(wal);
+  wal_number_ = new_wal;
+  old_wals_.clear();
+  memtable_.clear();
+  memtable_bytes_ = 0;
+
+  for (uint64_t n : retire) {
+    std::error_code ec;
+    fs::remove(WalPath(n), ec);
+    if (ec) return Status::IOError("delete " + WalPath(n) + ": " + ec.message());
+  }
+  return SyncDir(options_.dir);
+}
+
+Status DB::Flush() {
+  std::lock_guard<std::mutex> lock(mu_);
+  return FlushLocked();
+}
 
 Status DB::Write(RecordType type, std::string_view key, std::string_view value) {
   if (key.empty()) return Status::InvalidArgument("key must not be empty");
@@ -50,6 +227,8 @@ Status DB::Write(RecordType type, std::string_view key, std::string_view value) 
   } else {
     memtable_.insert_or_assign(std::string(key), std::nullopt);
   }
+  memtable_bytes_ += key.size() + value.size() + kEntryOverhead;
+  if (memtable_bytes_ >= options_.memtable_bytes) return FlushLocked();
   return Status::OK();
 }
 
@@ -61,17 +240,47 @@ Status DB::Delete(std::string_view key) { return Write(RecordType::kDelete, key,
 
 Status DB::Get(std::string_view key, std::string* value) const {
   std::lock_guard<std::mutex> lock(mu_);
-  auto it = memtable_.find(key);
-  if (it == memtable_.end() || !it->second.has_value()) return Status::NotFound();
-  *value = *it->second;
+  if (auto it = memtable_.find(key); it != memtable_.end()) {
+    if (!it->second.has_value()) return Status::NotFound();  // deleted
+    *value = *it->second;
+    return Status::OK();
+  }
+  SstLookup found;
+  for (const Table& t : tables_) {  // newest first
+    Status s = t.reader->Get(key, &found);
+    if (!s.ok()) return s;
+    if (found.state == SstLookup::State::kFound) {
+      *value = std::move(found.value);
+      return Status::OK();
+    }
+    if (found.state == SstLookup::State::kDeleted) return Status::NotFound();
+  }
+  return Status::NotFound();
+}
+
+Status DB::CountLiveKeys(size_t* count) const {
+  std::lock_guard<std::mutex> lock(mu_);
+  std::map<std::string, bool, std::less<>> live;  // key -> not deleted
+  for (auto it = tables_.rbegin(); it != tables_.rend(); ++it) {  // oldest first
+    Status s = it->reader->ForEach([&](std::string_view k, std::optional<std::string_view> v) {
+      live.insert_or_assign(std::string(k), v.has_value());
+    });
+    if (!s.ok()) return s;
+  }
+  for (const auto& [k, v] : memtable_) live.insert_or_assign(k, v.has_value());
+  *count = static_cast<size_t>(std::count_if(live.begin(), live.end(),
+                                             [](const auto& kv) { return kv.second; }));
   return Status::OK();
 }
 
-size_t DB::live_keys() const {
+size_t DB::sstable_count() const {
   std::lock_guard<std::mutex> lock(mu_);
-  size_t n = 0;
-  for (const auto& [k, v] : memtable_) n += v.has_value() ? 1 : 0;
-  return n;
+  return tables_.size();
+}
+
+size_t DB::memtable_entries() const {
+  std::lock_guard<std::mutex> lock(mu_);
+  return memtable_.size();
 }
 
 uint64_t DB::wal_bytes() const {
