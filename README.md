@@ -26,7 +26,7 @@ asynchronous I/O, and later consensus and distributed query execution.
 
 | Layer | What | Status |
 |---|---|---|
-| **L1** | Single-node engine: WAL, memtable, recovery, pluggable I/O (`pread` / `io_uring`) | **Phase 1 in progress**: WAL, recovery, memtable, both backends, tests, crash test, benchmark done; SSTables and compaction next |
+| **L1** | Single-node engine: WAL, memtable, SSTables, recovery, pluggable I/O (`pread` / `io_uring`) | **Phase 1 in progress**: WAL, recovery, memtable, SSTable format (writer + reader), both backends, tests, crash test, benchmark done; memtable flush next |
 | L2 | Raft replication | planned ([raft/](raft/README.md)) |
 | L3 | Sharding | planned ([shard/](shard/README.md)) |
 | L4 | Distributed queries | planned ([coordinator/](coordinator/README.md)) |
@@ -39,10 +39,13 @@ Full plan with milestones: [docs/ROADMAP.md](docs/ROADMAP.md).
   truncation of a damaged tail on recovery.
 - **Recovery**: on open, the WAL is replayed into an in-memory sorted table.
 - **`DB` API**: `Put`, `Get`, `Delete`, safe to call from multiple threads.
+- **SSTables**: sorted, immutable files with 4 KiB data blocks, an in-memory
+  block index (one block read per lookup), tombstones for deletes, and a
+  CRC-32 on every block so damage is reported, never returned as data.
 - **Two I/O backends** behind one interface, selectable at runtime:
   `pread` (one system call per operation) and `io_uring` (Linux).
-- **Tests** run against every backend available on the machine (24 on Linux,
-  14 on macOS), under AddressSanitizer and UBSan.
+- **Tests** run against every backend available on the machine (42 on Linux,
+  23 on macOS), under AddressSanitizer and UBSan.
 - **Crash test**: kills the writer with `SIGKILL` at random moments and checks
   that every acknowledged write survived.
 - **Benchmark** with p50 / p99 / p99.9 latency.
@@ -122,7 +125,7 @@ s = db->Delete("user:42");
 
 | Path | Contents |
 |---|---|
-| `engine/include/uringkv/` | Public API: `db.h`, `wal.h`, `io_backend.h`, `status.h` |
+| `engine/include/uringkv/` | Public API: `db.h`, `wal.h`, `sstable.h`, `io_backend.h`, `status.h` |
 | `engine/src/` | Engine implementation and the two I/O backends |
 | `tests/` | GoogleTest unit tests (parameterized over backends) |
 | `bench/` | `uringkv_bench` latency and throughput benchmark |
@@ -134,7 +137,7 @@ s = db->Delete("user:42");
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md): layers, file formats, I/O model, durability
+- [Architecture](docs/ARCHITECTURE.md): layers, WAL and SSTable formats, I/O model, durability
 - [Roadmap](docs/ROADMAP.md): phases, checklists and what each one measures
 - [Setup](docs/SETUP.md): building on macOS and Linux, and free ways to get Linux
 - [Benchmarking](docs/BENCHMARKING.md): how to get numbers worth reporting

@@ -66,6 +66,73 @@ type. Everything from that point is truncated, so a crash in the middle of a
 write (a *torn write*) loses at most that unacknowledged write, and later
 appends never land after garbage.
 
+### SSTable format
+
+An SSTable (sorted string table) is an immutable file of key-value entries in
+key order. The memtable is flushed to one when it fills up. Implemented in
+`engine/src/sstable.cc` (`SstWriter`, `SstReader`); the flush that uses it is
+step 2 of phase 1.
+
+```
+offset 0                                                          end of file
+│ data block 0 │crc│ data block 1 │crc│ ... │ index block │crc│ footer (40 B) │
+```
+
+All integers little-endian.
+
+**Data block** (cut when it reaches `SstOptions::block_size`, 4 KiB by
+default; one entry larger than that gets a block to itself):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | u8 | `1` = put, `2` = tombstone (the key was deleted) |
+| `klen` | u32 | key length |
+| `vlen` | u32 | value length (0 for a tombstone) |
+| `key`, `value` | bytes | |
+
+Entries are sorted by key (bytewise) and keys are unique within a file.
+
+**Index block**: one entry per data block:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `klen` | u32 | length of the block's last key |
+| `last_key` | bytes | the largest key in the block |
+| `offset` | u64 | where the block starts |
+| `size` | u32 | block length, not counting its crc |
+
+**Footer** (fixed 40 bytes, so a reader finds it from the file size alone):
+
+| Field | Type |
+|---|---|
+| magic (`URKVSST1`) | u64 |
+| version (`1`) | u32 |
+| index offset | u64 |
+| index size | u32 |
+| entry count | u64 |
+| block count | u32 |
+| CRC-32 of the 36 bytes above | u32 |
+
+**Checksums.** Every data block and the index block is followed by the CRC-32
+of its bytes. The reader checks the footer's checksum, magic and version, that
+the index ends exactly where the footer begins, and that the index entries
+are contiguous, in key order and inside the file, before using any offset.
+A damaged file is reported as `Corruption`, never as wrong data.
+
+**Point lookup** (`SstReader::Get`): the index is loaded into memory on open.
+A binary search finds the first block whose last key is `>=` the target;
+that is the only block that can contain it, so a lookup is **one block
+read** (zero if the key is beyond the last key). The result is one of:
+
+| Result | Meaning for the caller |
+|---|---|
+| `kFound` | here is the value |
+| `kDeleted` | a tombstone: the key was deleted; don't look in older files |
+| `kAbsent` | not in this file; keep looking in older files |
+
+Tombstones are why deletes work across files: a newer file's tombstone hides
+the value in an older file until compaction removes both.
+
 ### I/O backends
 
 Every read, write and sync goes through `IoBackend`

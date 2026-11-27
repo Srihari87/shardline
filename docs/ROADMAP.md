@@ -14,8 +14,10 @@ Goal: a correct, crash-safe engine with a pluggable I/O layer.
 - [x] Memtable with tombstones; `DB::Open/Put/Get/Delete`; recovery on open
 - [x] Unit tests over every backend, ASan + UBSan
 - [x] Crash test (`chaos/crash_test.sh`) and latency benchmark
-- [ ] **SSTables**: flush the memtable to an immutable sorted file
-      (data blocks + block index + footer with a checksum)
+- [x] **SSTable format, writer and reader**: data blocks + block index + footer,
+      CRC-32 on every block, tombstones, one block read per lookup
+      (`engine/src/sstable.cc`, 9 tests per backend)
+- [ ] **Flush**: write the memtable to an SSTable when it fills up
 - [ ] Reads that check memtable → SSTables (newest first)
 - [ ] WAL rotation: a new log per memtable; delete old logs after a flush
 - [ ] Manifest file listing live SSTables (atomic rename for updates)
