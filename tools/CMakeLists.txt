@@ -1,0 +1,2 @@
+add_executable(uringkv_crashtool crashtool.cc)
+target_link_libraries(uringkv_crashtool PRIVATE uringkv_engine)

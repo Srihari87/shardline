@@ -1,0 +1,2 @@
+add_executable(uringkv_bench bench.cc)
+target_link_libraries(uringkv_bench PRIVATE uringkv_engine)

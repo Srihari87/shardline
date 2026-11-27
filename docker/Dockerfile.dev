@@ -1,0 +1,17 @@
+# Linux development container with liburing, for building and testing the
+# io_uring backend from macOS (or any machine without a recent Linux kernel).
+#
+#   scripts/dev-linux.sh            # opens a shell in this container
+#
+# Docker's default seccomp profile blocks the io_uring system calls, so the
+# script runs the container with --security-opt seccomp=unconfined. Use this
+# for development only; benchmark on a real Linux machine (docs/SETUP.md).
+FROM ubuntu:24.04
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential cmake ninja-build git ca-certificates liburing-dev \
+      gdb procps \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src

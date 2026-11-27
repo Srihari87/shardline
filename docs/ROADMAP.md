@@ -1,0 +1,77 @@
+# Roadmap
+
+Each phase ends with something that works, is tested, and has numbers.
+Numbers in the README come only from runs you actually did (see
+[BENCHMARKING.md](BENCHMARKING.md)).
+
+## Phase 1: single-node engine core (L1)
+
+Goal: a correct, crash-safe engine with a pluggable I/O layer.
+
+- [x] CMake C++20 project, builds on macOS and Linux
+- [x] `IoBackend` interface with `pread` and `io_uring` implementations
+- [x] Write-ahead log with CRC-32, torn-write detection and tail truncation
+- [x] Memtable with tombstones; `DB::Open/Put/Get/Delete`; recovery on open
+- [x] Unit tests over every backend, ASan + UBSan
+- [x] Crash test (`chaos/crash_test.sh`) and latency benchmark
+- [ ] **SSTables**: flush the memtable to an immutable sorted file
+      (data blocks + block index + footer with a checksum)
+- [ ] Reads that check memtable → SSTables (newest first)
+- [ ] WAL rotation: a new log per memtable; delete old logs after a flush
+- [ ] Manifest file listing live SSTables (atomic rename for updates)
+- [ ] Iterator / range scan (merge memtable and SSTables)
+
+Done when: data larger than memory is stored and read back correctly, and
+the crash test passes with flushes happening.
+
+## Phase 2: make io_uring pay off
+
+Goal: show *when* and *why* io_uring beats blocking I/O, with numbers.
+
+- [ ] Group commit: concurrent writers share one WAL write + one fsync
+- [ ] `O_DIRECT` for SSTable reads with an LRU block cache
+- [ ] Registered buffers and files (`io_uring_register_buffers/files`)
+- [ ] Batched multi-get: submit all needed block reads at once
+- [ ] Optional SQPOLL mode
+- [ ] Benchmark matrix: backend × threads × sync × value size
+
+Measure: throughput and p99 for `pread` vs thread-pool `pread` vs
+`io_uring` (plain, registered, SQPOLL); fsyncs per write with group commit.
+
+## Phase 3: LSM maintenance
+
+- [ ] Bloom filters per SSTable (bits per key configurable)
+- [ ] Leveled or tiered compaction in a background thread
+- [ ] Tombstone and overwrite garbage collection
+- [ ] Compare against RocksDB on YCSB workloads A–F
+
+Measure: write amplification, read amplification, space amplification,
+throughput vs RocksDB.
+
+## Phase 4: distributed processing (L3 + L4 without replication)
+
+- [ ] gRPC server around the engine (one process = one node)
+- [ ] Sharding by key range or hash; a small metadata service with the shard map
+- [ ] Coordinator: scatter-gather `Get`, range `Scan`, `Count`/`Sum` over a range
+- [ ] Pushdown: filter and aggregate on each shard, merge partial results
+- [ ] Long-running queries as jobs: job id, progress, cancel, per-shard retry
+- [ ] Multi-node cluster with Docker Compose
+
+Measure: throughput vs number of shards, query latency vs data size, bytes
+moved with and without pushdown.
+
+## Phase 5: replication (L2)
+
+- [ ] Raft per shard (start with NuRaft or braft; optionally write our own)
+- [ ] Raft log entries applied to the engine; snapshots from SSTables
+- [ ] Leader election and failover; linearizable reads (read index)
+- [ ] Fault injection in `chaos/`: kill nodes, partition the network, slow disks
+
+Measure: write latency with replication, failover time, zero lost
+acknowledged writes under failures.
+
+## Stretch
+
+- Shard splitting and rebalancing while serving traffic
+- Power-loss testing in a VM (cut the virtual disk, then recover)
+- Write our own Raft and compare it to the library
