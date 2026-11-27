@@ -1,0 +1,124 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "uringkv/io_backend.h"
+#include "uringkv/status.h"
+
+namespace uringkv {
+
+// SSTable: an immutable, sorted file of key-value entries. The memtable is
+// flushed to one of these when it fills up (phase 1 step 2+).
+//
+// File layout (integers little-endian; see docs/ARCHITECTURE.md):
+//
+//   [data block][crc32] [data block][crc32] ... [index block][crc32] [footer]
+//
+//   data block entry : type u8 (1 put, 2 tombstone) | klen u32 | vlen u32 | key | value
+//   index entry      : klen u32 | last key of the block | offset u64 | size u32
+//   footer (40 bytes): magic u64 | version u32 | index offset u64 | index size u32
+//                      | entry count u64 | block count u32 | crc32 of the preceding 36 bytes
+//
+// Every block is followed by the CRC-32 of its bytes, so a damaged file is
+// reported as Corruption instead of returning wrong data.
+
+struct SstOptions {
+  size_t block_size = 4096;  // target size of a data block before it is cut
+};
+
+class SstWriter {
+ public:
+  // Creates (or truncates) the file at path.
+  static Status Create(const std::string& path, IoBackend* io, const SstOptions& options,
+                       std::unique_ptr<SstWriter>* out);
+  ~SstWriter();
+
+  SstWriter(const SstWriter&) = delete;
+  SstWriter& operator=(const SstWriter&) = delete;
+
+  // Keys must be added in strictly increasing order (bytewise). A value of
+  // nullopt writes a tombstone: "this key was deleted".
+  Status Add(std::string_view key, std::optional<std::string_view> value);
+
+  // Writes the last data block, the index and the footer, then fsyncs and
+  // closes the file. No Add after Finish.
+  Status Finish();
+
+  uint64_t entries() const { return entries_; }
+  uint64_t file_size() const { return offset_; }
+
+ private:
+  SstWriter(int fd, IoBackend* io, SstOptions options) : fd_(fd), io_(io), options_(options) {}
+  Status FlushBlock();
+  Status WriteRaw(const std::string& bytes);
+
+  int fd_;
+  IoBackend* io_;
+  SstOptions options_;
+  std::string block_;           // current data block
+  std::string block_last_key_;  // last key in the current block
+  std::string last_key_;        // last key added overall
+  std::string index_;           // encoded index entries so far
+  uint64_t offset_ = 0;         // bytes written so far
+  uint64_t entries_ = 0;
+  uint32_t blocks_ = 0;
+  bool finished_ = false;
+};
+
+// Result of a point lookup in one SSTable.
+struct SstLookup {
+  enum class State {
+    kAbsent,   // the key is not in this file: look in older files
+    kFound,    // value is set
+    kDeleted,  // a tombstone: the key was deleted, stop looking
+  };
+  State state = State::kAbsent;
+  std::string value;
+};
+
+class SstReader {
+ public:
+  // Reads and checks the footer and index. Corruption if they are damaged.
+  static Status Open(const std::string& path, IoBackend* io, std::unique_ptr<SstReader>* out);
+  ~SstReader();
+
+  SstReader(const SstReader&) = delete;
+  SstReader& operator=(const SstReader&) = delete;
+
+  // Binary-searches the index and reads at most one data block.
+  Status Get(std::string_view key, SstLookup* result) const;
+
+  // Visits every entry in key order (value is nullopt for tombstones),
+  // checking every block's checksum.
+  Status ForEach(
+      const std::function<void(std::string_view key, std::optional<std::string_view> value)>& fn)
+      const;
+
+  uint64_t entries() const { return entries_; }
+  uint32_t blocks() const { return static_cast<uint32_t>(index_.size()); }
+  uint64_t file_size() const { return file_size_; }
+
+ private:
+  struct IndexEntry {
+    std::string last_key;
+    uint64_t offset;
+    uint32_t size;  // block bytes, not counting the trailing crc
+  };
+
+  SstReader(int fd, IoBackend* io) : fd_(fd), io_(io) {}
+  Status ReadBlock(const IndexEntry& e, std::string* block) const;
+
+  int fd_;
+  IoBackend* io_;
+  std::vector<IndexEntry> index_;
+  uint64_t entries_ = 0;
+  uint64_t file_size_ = 0;
+};
+
+}  // namespace uringkv

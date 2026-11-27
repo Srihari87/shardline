@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstring>
 
+#include "coding.h"
 #include "uringkv/crc32.h"
 
 namespace uringkv {
@@ -17,15 +18,8 @@ constexpr size_t kBodyFixedSize = 9;     // type + klen + vlen
 constexpr uint32_t kMaxRecordBody = 64u << 20;  // sanity limit: 64 MiB
 constexpr size_t kReadChunk = 1u << 20;
 
-void PutU32(std::string* dst, uint32_t v) {
-  for (int i = 0; i < 4; ++i) dst->push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
-}
-
-uint32_t GetU32(const char* p) {
-  uint32_t v = 0;
-  for (int i = 0; i < 4; ++i) v |= static_cast<uint32_t>(static_cast<unsigned char>(p[i])) << (8 * i);
-  return v;
-}
+using coding::GetU32;
+using coding::PutU32;
 
 }  // namespace
 

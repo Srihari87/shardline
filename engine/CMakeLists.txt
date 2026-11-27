@@ -4,6 +4,7 @@ add_library(uringkv_engine
   src/io_backend.cc
   src/pread_backend.cc
   src/wal.cc
+  src/sstable.cc
   src/db.cc
 )
 
