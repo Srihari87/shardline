@@ -1,259 +1,239 @@
 # Architecture
 
-uringkv is built in four layers. Each layer works and is measured on its own
+uringkv is built in layers. Each layer works and is measured on its own
 before the next one is added.
 
-| Layer | Responsibility | Directory |
-|---|---|---|
-| L1 | Single-node storage engine | `engine/` |
-| L2 | Replication with Raft (survive machine failures) | `raft/` |
-| L3 | Sharding (scale past one machine) | `shard/` |
-| L4 | Distributed query processing | `coordinator/` |
+| Layer | Responsibility | Where | Language |
+|---|---|---|---|
+| L1 | Single-node storage engine (LSM tree, io_uring) | `engine/` | C++20 |
+| L2 | Replication with Raft (survive machine failures) | `raft/` (planned, phase 5) | |
+| L3 | Sharding by key range, versioned shard map | `cluster/shardmap`, `cluster/meta`, `cluster/node` | Go |
+| L4 | Coordinator: routing, scatter-gather, pushdown, jobs | `cluster/coordinator` | Go |
+| App | Durable matching engine on L1 | `exchange/` | C++20 |
 
-This document covers L1 in detail. L2–L4 have design notes in their
-directories.
+The Go layer calls the engine through a small C API (`engine/include/uringkv/c.h`)
+and cgo. This document covers L1 in detail; L3/L4 are in
+[cluster/README.md](../cluster/README.md).
 
 ## L1: the storage engine
+
+```
+           Put / Write(batch)                       Get / MultiGet / Scan
+                  │                                          │
+     group commit: one WAL write + one fsync     snapshot under the lock,
+     per group of waiting writers                 I/O without it
+                  │                                          │
+                  ▼                                          ▼
+   wal-N.log ◀── memtable (multi-version) ──────▶ memtable, then immutable
+                  │  full                          memtable, then SSTables
+                  ▼                                newest → oldest
+   immutable memtable ── background flush ──▶ SSTable (bloom + index)
+                                                    │
+                          background size-tiered compaction
+                                                    │
+                       MANIFEST: live tables in order, oldest needed WAL
+```
 
 ### Directory layout
 
 ```
 mydb/
-  wal-000007.log   write-ahead log for the current memtable
-  000006.sst       immutable sorted tables; a higher number is newer
-  000004.sst
-  000002.sst
+  MANIFEST         live SSTables (newest first), next file number, oldest WAL needed
+  wal-000031.log   WAL of the current memtable
+  wal-000029.log   WAL of the immutable memtable being flushed (if any)
+  000030.sst       SSTables; order comes from the MANIFEST
+  000022.sst
 ```
 
-WALs and SSTables share one increasing file number, so numbers also give the
-order in which things happened.
+WALs and SSTables share one increasing file number.
 
-### Write path
+### Write path and group commit
 
 ```
-Put(key, value)
-  │
-  ├─▶ 1. append a WAL record (CRC-32 + length + type + key + value)
-  ├─▶ 2. fdatasync, if Options::sync
-  ├─▶ 3. insert into the memtable (std::map)
-  └─▶ 4. memtable over Options::memtable_bytes (4 MiB)? ──▶ flush
+Write(batch)
+  ├─ queue as a writer; wait until done or at the front
+  ├─ front of the queue = leader:
+  │    make room (switch memtable if full; stall only if the previous
+  │    flush is still running or compaction is far behind)
+  │    take every queued batch (up to 1 MiB)
+  │    WAL: one write + one fdatasync for the whole group   (lock released)
+  │    apply every batch to the memtable with new sequence numbers
+  └─ wake the followers with the result
 ```
 
-A write is visible only after step 1 (and durable after step 2).
+Each batch is still its own checksummed WAL record, so each one is
+all-or-nothing on its own (a multi-op batch is one record of type 3). With 8
+writers and a 3 ms fsync, the test sees far fewer fsyncs than writes
+(`GroupCommitSharesOneFsyncAmongWaitingWriters`).
 
-### Atomic write batches
+### Multi-version memtable and snapshots
 
-`DB::Write(WriteBatch)` applies several puts and deletes all-or-nothing. A
-batch is logged as **one** WAL record (type 3) whose value holds every
-operation, so a single checksum covers the whole batch: a torn write drops
-all of it on replay, never a prefix (`TornBatchIsAllOrNothing`). Single
-`Put`/`Delete` calls still log one plain record each. The exchange uses
-batches to store an order together with every fill it caused.
+Every write gets a sequence number. The memtable keeps one entry per
+`(key, sequence)`, newest first, and never overwrites in place.
 
-### Flush and log rotation
+- `Get` takes the newest version from the memtable and the immutable
+  memtable under the lock, copies the list of tables, and reads them
+  without the lock.
+- `Scan` records the current sequence number as its snapshot. It reads the
+  active memtable in chunks of 256 keys under the lock, using only versions
+  at or below the snapshot. The immutable memtable and the tables are frozen.
+  The callback may call back into the DB, and writes made during the scan
+  are not seen (`ScanCallbackMayWriteAndSeesASnapshot`).
+- A flush writes only the newest version of each key.
 
-When the memtable is full (or on `DB::Flush()`), it is written out as a new
-SSTable and the log that covered it is retired:
+### Flush (background)
 
-1. write every memtable entry (tombstones included) to `N.sst.tmp`, fsync it
-2. rename it to `N.sst`, fsync the directory, so the table is durable
-3. create `wal-M.log` for new writes, fsync the directory
-4. open the new table for reads
-5. delete **every** older WAL, fsync the directory, clear the memtable
+When the memtable is full, the leader starts a new WAL and turns the
+memtable into the immutable memtable. Writes continue at once, and the
+background thread then:
 
-Why a crash at any point is safe (recovery is described below):
+1. writes it to `N.sst.tmp`, fsyncs, renames to `N.sst`, fsyncs the directory
+2. writes a new MANIFEST: `N.sst` added at the front, and the WAL log number
+   set to the WAL started at the switch
+3. drops the immutable memtable and deletes WALs below the log number
 
-| Crash during | Left on disk | After recovery |
-|---|---|---|
-| step 1 | `N.sst.tmp`, old WAL | `.tmp` deleted; data replayed from the old WAL |
-| step 2–3 | `N.sst`, old WAL | old WAL replayed into the memtable: same values as `N.sst`, harmless |
-| step 4–5 | `N.sst`, old WAL(s), new WAL | all WALs replayed oldest first; next flush deletes the old ones |
+| Crash during | After recovery |
+|---|---|
+| step 1 | `.tmp` deleted; the old WAL still holds the data |
+| after 1, before 2 | `N.sst` isn't in the MANIFEST: deleted as an orphan; WAL replayed |
+| after 2 | MANIFEST lists `N.sst`; WALs below the log number are skipped and deleted |
 
-The rule that makes this work: **a WAL older than the newest SSTable never
-survives a flush.** Recovery replays all WALs in file-number order, and the
-next flush deletes every one of them, not just the current one. Otherwise a
-stale log could replay an old value over a newer one sitting in an SSTable
-(`LeftoverOldWalNeverResurrectsOldValues` tests exactly this).
+The MANIFEST is written as `MANIFEST.tmp`, fsynced, and renamed over the
+old one, so a crash leaves either the old or the new one. Its last line is a
+CRC-32 of the rest; any damage is reported as `Corruption`.
+
+### Compaction (background, size-tiered)
+
+Once `compaction_trigger` (4) **neighbouring** tables have sizes within 4×
+of each other, they are merged into one with a heap merge (newest version
+wins). Neighbours in age, so the merged table can take their place in the
+newest-to-oldest order:
+
+- overwritten values are always dropped
+- tombstones are dropped only when the oldest table takes part (nothing older
+  can be hiding behind them)
+- the MANIFEST swaps the inputs for the output in one atomic rename; then the
+  input files are deleted (readers holding them keep their open descriptors)
+
+A crash mid-compaction leaves an unlisted output (deleted on recovery) and
+the inputs still listed. After 20,000 random writes with an 8 KiB memtable,
+the test sees 50+ flushes reduced to under 16 tables, with every value intact.
 
 ### Recovery (`DB::Open`)
 
-1. delete `*.tmp` files (an SSTable whose flush never finished)
-2. open every SSTable, newest first
-3. replay every WAL into the memtable in file-number order; keep appending to
-   the newest one; remember the others so the next flush deletes them
+1. delete `*.tmp`
+2. read the MANIFEST (missing with SSTables present, unknown lines, bad
+   numbers or a checksum mismatch: `Corruption`)
+3. open the listed tables; delete unlisted ones; delete WALs below the log number
+4. replay the remaining WALs in order (torn tail truncated)
+5. write a fresh MANIFEST
+
+File names are parsed with at most 18 digits, so a stray
+`wal-99999999999999999999.log` is ignored instead of overflowing.
 
 ### Read path
 
 ```
-Get(key)
-  memtable ──▶ newest SSTable ──▶ ... ──▶ oldest SSTable ──▶ NotFound
-     │               │
-     found / tombstone stops the search
+Get(key): memtable → immutable memtable → tables newest → oldest
+           each table: bloom filter says "no"? skip : one block (block cache first)
+           found / tombstone stops the search
 ```
 
-Each SSTable answers found / deleted / absent with at most one block read.
-A tombstone stops the search, which is how a delete hides a value in an
-older table.
+**MultiGet** resolves what it can from memory, then for each table collects
+the distinct blocks its remaining keys need. Blocks not in the cache are read
+with **one `read_batch` call per table**: one io_uring submission for all of
+them.
 
-### Range scans
+**Scan** merges cursors (memtable chunks, immutable memtable, one
+`SstReader::Iterator` per table) with a min-heap ordered by (key, age). The
+first cursor popped for a key holds its newest version; older versions are
+skipped and tombstones hidden.
 
-`DB::Scan(start, end, fn)` visits live keys in `[start, end)` in order. It
-opens one cursor per source (the memtable and every SSTable, each positioned
-with a seek) and merges them with a min-heap:
-
-```
-heap ordered by (key, age)          age 0 = memtable, 1 = newest table, ...
-  pop smallest  ──▶  newest version of that key
-                     ├─ value     ──▶ fn(key, value)
-                     └─ tombstone ──▶ skip
-                     then advance every other cursor sitting on the same key
-```
-
-Ties on a key are broken by age, so the first cursor popped for a key always
-holds its newest version, and older versions are skipped. An SSTable cursor
-(`SstReader::Iterator`) reads one checksum-checked block at a time, so a scan
-of 100 keys touches a handful of blocks per table, not the whole file.
-
-Limits for now: the scan holds the DB lock (writers wait until it finishes),
-and `fn` must not call back into the DB. Snapshots (phase 3) would let scans
-run without blocking writers.
-
-**Read amplification.** Until compaction exists (phase 3), every flush adds a
-table, and a key that was never written checks every one of them. The crash
-test showed this directly: with a 64 KiB memtable, 40 rounds produced ~800
-tables and verification slowed to a crawl. Each open table also holds a file
-descriptor. Compaction and a table cache fix both.
-
-### Write path (phase 3 target: compaction)
+### SSTable format (version 2)
 
 ```
-background: compaction merges SSTables, drops overwritten values and tombstones
+│ data block │crc│ ... │ bloom filter │crc│ index block │crc│ footer (52 B) │
 ```
 
-With compaction, a manifest file will list the live tables, so that
-replacing several tables with one merged table is a single atomic step.
+- **Data block** (~4 KiB): entries `type u8 | klen u32 | vlen u32 | key | value`,
+  sorted, unique keys; type 1 = put, 2 = tombstone.
+- **Bloom filter**: 10 bits per key, k = 6 hashes by double hashing
+  (~1% false positives); the bit array, then k as a byte. An empty filter
+  means "maybe" for every key.
+- **Index**: one `klen u32 | last key | offset u64 | size u32` per block.
+- **Footer**: magic `URKVSST1`, version 2, index offset and size, filter
+  offset and size, entry count, block count, CRC-32 of the 48 bytes before it.
 
-### SSTable format
+Every block (data, filter, index) is followed by its CRC-32. Before using any
+offset the reader checks the footer checksum, magic and version, that the
+filter ends where the index begins and the index ends where the footer
+begins (overflow-safe), and that the index entries are contiguous and in key
+order. Damage is `Corruption`, never wrong data. `RandomDamageIsReportedNeverACrash`
+flips and truncates random bytes of every file type and checks exactly that.
 
-An SSTable (sorted string table) is an immutable file of key-value entries in
-key order. The memtable is flushed to one when it fills up. Implemented in
-`engine/src/sstable.cc` (`SstWriter`, `SstReader`); the flush that uses it is
-step 2 of phase 1.
+### Block cache
 
-```
-offset 0                                                          end of file
-│ data block 0 │crc│ data block 1 │crc│ ... │ index block │crc│ footer (40 B) │
-```
-
-All integers little-endian.
-
-**Data block** (cut when it reaches `SstOptions::block_size`, 4 KiB by
-default; one entry larger than that gets a block to itself):
-
-| Field | Type | Meaning |
-|---|---|---|
-| `type` | u8 | `1` = put, `2` = tombstone (the key was deleted) |
-| `klen` | u32 | key length |
-| `vlen` | u32 | value length (0 for a tombstone) |
-| `key`, `value` | bytes | |
-
-Entries are sorted by key (bytewise) and keys are unique within a file.
-
-**Index block**: one entry per data block:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `klen` | u32 | length of the block's last key |
-| `last_key` | bytes | the largest key in the block |
-| `offset` | u64 | where the block starts |
-| `size` | u32 | block length, not counting its crc |
-
-**Footer** (fixed 40 bytes, so a reader finds it from the file size alone):
-
-| Field | Type |
-|---|---|
-| magic (`URKVSST1`) | u64 |
-| version (`1`) | u32 |
-| index offset | u64 |
-| index size | u32 |
-| entry count | u64 |
-| block count | u32 |
-| CRC-32 of the 36 bytes above | u32 |
-
-**Checksums.** Every data block and the index block is followed by the CRC-32
-of its bytes. The reader checks the footer's checksum, magic and version, that
-the index ends exactly where the footer begins, and that the index entries
-are contiguous, in key order and inside the file, before using any offset.
-A damaged file is reported as `Corruption`, never as wrong data.
-
-**Point lookup** (`SstReader::Get`): the index is loaded into memory on open.
-A binary search finds the first block whose last key is `>=` the target;
-that is the only block that can contain it, so a lookup is **one block
-read** (zero if the key is beyond the last key). The result is one of:
-
-| Result | Meaning for the caller |
-|---|---|
-| `kFound` | here is the value |
-| `kDeleted` | a tombstone: the key was deleted; don't look in older files |
-| `kAbsent` | not in this file; keep looking in older files |
-
-Tombstones are why deletes work across files: a newer file's tombstone hides
-the value in an older file until compaction removes both.
+`BlockCache` is an LRU of checksum-verified data blocks, keyed by
+(table number, offset), bounded by bytes (8 MiB default) and shared by all
+tables. Blocks are reference-counted, so eviction never frees a block a
+reader is using. Compaction drops the blocks of deleted tables.
 
 ### I/O backends
 
-Every read, write and sync goes through `IoBackend`
-(`engine/include/uringkv/io_backend.h`), so the same engine can be measured
-with different I/O strategies:
+Every read, write and sync goes through `IoBackend`:
 
-| Backend | How it works | Platforms |
-|---|---|---|
-| `pread` | one blocking `pwrite` / `pread` / `fdatasync` system call per operation | Linux, macOS |
-| `io_uring` | operations queued in a submission ring shared with the kernel; one `io_uring_submit_and_wait` per batch; completions read from the completion ring | Linux 5.1+ with liburing |
-
-`write_batch` takes several writes at once. The `pread` backend issues them
-one by one; the `io_uring` backend submits them in one system call. Short
-writes are retried in both.
-
-**Why io_uring is slower today** (see README): the engine submits one small
-buffered write per `Put` and waits for it. Buffered writes to regular files
-are often executed by a kernel worker thread, which costs much more than a
-direct `pwrite` into the page cache. Phase 2 changes how the engine uses the
-ring:
-
-| Technique | What it buys |
+| Backend | How it works |
 |---|---|
-| Group commit | many concurrent `Put`s share one WAL write and one fsync |
-| `O_DIRECT` + own block cache | bypass the page cache; writes go straight to the device, no worker-thread punt |
-| Registered buffers / files | skip per-operation pinning and fd lookups in the kernel |
-| Many reads in flight | SSTable block reads for a multi-get or scan submitted together |
-| SQPOLL (optional) | a kernel thread polls the ring, so submissions need no system call |
+| `pread` | one blocking system call per operation (Linux, macOS) |
+| `io_uring` | operations queued in the submission ring; one `io_uring_submit_and_wait` per batch |
+| `io_uring_fixed` | + file descriptors registered with the ring on first use (`IOSQE_FIXED_FILE`) |
+| `io_uring_sqpoll` | + a kernel thread polls the submission ring, so submitting needs no system call while it's awake |
 
-### Concurrency
+`read_batch` and `write_batch` submit many operations at once; short reads and
+writes are resubmitted for the remainder, and every submitted operation is
+reaped even after an error so the ring never holds stale completions.
 
-Phase 1 uses one mutex around the WAL append and the memtable, so writes are
-serialized. Group commit (phase 2) replaces this with a leader/follower
-scheme: one writer flushes the batch for everyone waiting.
+**Registered files and fd reuse.** A registered descriptor is cached per fd
+number. After `close`, the OS hands that number to the next `open`, so a
+stale registration would send I/O for the new file to the old one. The engine
+calls `IoBackend::forget(fd)` before every close, and `forget` is **pure
+virtual**: a wrapper backend that doesn't forward it fails to compile. (The
+first version had a default no-op; a test wrapper didn't forward it, and the
+SSTable tests on `io_uring_fixed` caught it.)
+`ReusedDescriptorNumberGoesToTheNewFile` tests the scenario directly.
+
+**Why single io_uring operations are slower than `pread`** (README, results):
+a buffered write or read submitted alone and waited for costs more than a
+direct system call into the page cache. io_uring pays off when operations
+are batched (group commit, MultiGet) or when SQPOLL removes the submission
+system call.
 
 ### Durability
 
-| Setting | Survives process crash (`kill -9`) | Survives machine crash / power loss |
+| Setting | `kill -9` | power loss |
 |---|---|---|
-| `sync = true` | yes | yes, if the device honors flushes |
-| `sync = false` | yes (data is in the OS page cache) | no: recent writes can be lost |
+| `sync = true` | survives | survives, if the device honors flushes |
+| `sync = false` | survives (page cache) | recent writes can be lost |
 
-On Linux, `sync` uses `fdatasync`. On macOS, `fsync` does not force the
-drive's write cache (`F_FULLFSYNC` would), so durability results should come
-from Linux. `chaos/crash_test.sh` covers process crashes; power-loss testing
-needs a VM whose disk can be cut off, which is on the roadmap.
+SSTables, the MANIFEST and directory changes are always fsynced. On macOS
+`fsync` doesn't force the drive cache (`F_FULLFSYNC` would), so durability
+numbers come from Linux. `chaos/crash_test.sh` kills the process at random
+moments, including during flushes and compactions.
+
+### Concurrency
+
+One mutex guards the memtables, table list and WAL pointer; it is never held
+during WAL writes (group commit), table reads, flush or compaction I/O. One
+background thread does flushes and compactions. Tests run under ASan/UBSan
+and ThreadSanitizer (`-DURINGKV_TSAN=ON`, also in CI).
 
 ### Error handling
 
 No exceptions cross the public API: every operation returns a `Status`
 (`OK`, `NotFound`, `IOError`, `Corruption`, `InvalidArgument`,
-`NotSupported`).
+`NotSupported`). A background failure (flush or compaction) is remembered and
+makes later writes fail, instead of continuing with memory ahead of disk.
 
-## L2–L4
+## L2
 
-See [raft/README.md](../raft/README.md), [shard/README.md](../shard/README.md)
-and [coordinator/README.md](../coordinator/README.md).
+See [raft/README.md](../raft/README.md) (phase 5).
