@@ -196,6 +196,59 @@ TEST_P(DBTest, LeftoverOldWalNeverResurrectsOldValues) {
   EXPECT_EQ(FilesWithSuffix(".log"), 1u);
 }
 
+// ── atomic write batches ────────────────────────────────────────────────────
+
+TEST_P(DBTest, WriteBatchAppliesEverythingAndSurvivesReopen) {
+  {
+    auto db = OpenDB();
+    ASSERT_TRUE(db->Put("gone", "x").ok());
+    WriteBatch b;
+    b.Put("a", "1");
+    b.Put("b", "2");
+    b.Delete("gone");
+    b.Put("a", "1b");  // later op on the same key wins
+    ASSERT_TRUE(db->Write(b).ok());
+    EXPECT_EQ(Get(db.get(), "a"), "1b");
+    EXPECT_EQ(Get(db.get(), "gone"), "<missing>");
+  }
+  auto db = OpenDB();
+  EXPECT_EQ(Get(db.get(), "a"), "1b");
+  EXPECT_EQ(Get(db.get(), "b"), "2");
+  EXPECT_EQ(Get(db.get(), "gone"), "<missing>");
+  ASSERT_TRUE(db->Flush().ok());  // and through an SSTable
+  EXPECT_EQ(Get(db.get(), "a"), "1b");
+}
+
+TEST_P(DBTest, WriteBatchWithAnEmptyKeyWritesNothing) {
+  auto db = OpenDB();
+  WriteBatch b;
+  b.Put("ok", "1");
+  b.Put("", "bad");
+  EXPECT_FALSE(db->Write(b).ok());
+  EXPECT_EQ(Get(db.get(), "ok"), "<missing>");
+}
+
+// A crash that tears the batch record must lose the whole batch, never part.
+TEST_P(DBTest, TornBatchIsAllOrNothing) {
+  {
+    auto db = OpenDB();
+    ASSERT_TRUE(db->Put("before", "x").ok());
+    WriteBatch b;
+    for (int i = 0; i < 50; ++i) b.Put("batch" + std::to_string(i), std::string(100, 'v'));
+    ASSERT_TRUE(db->Write(b).ok());
+  }
+  std::string wal;
+  for (const auto& e : std::filesystem::directory_iterator(dir_.path())) {
+    if (e.path().extension() == ".log") wal = e.path().string();
+  }
+  ASSERT_FALSE(wal.empty());
+  const auto size = std::filesystem::file_size(wal);
+  std::filesystem::resize_file(wal, size - 1000);  // cut into the middle of the batch
+  auto db = OpenDB();
+  EXPECT_EQ(Get(db.get(), "before"), "x");
+  EXPECT_EQ(Live(db.get()), 1u);  // none of the 50
+}
+
 // ── range scans ─────────────────────────────────────────────────────────────
 
 using KV = std::vector<std::pair<std::string, std::string>>;

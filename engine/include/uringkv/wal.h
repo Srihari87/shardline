@@ -12,7 +12,9 @@
 
 namespace uringkv {
 
-enum class RecordType : uint8_t { kPut = 1, kDelete = 2 };
+// kBatch: the value holds several puts/deletes (see DB::Write(WriteBatch)),
+// so one checksum covers all of them and a crash keeps all or none.
+enum class RecordType : uint8_t { kPut = 1, kDelete = 2, kBatch = 3 };
 
 struct WalRecord {
   RecordType type;
@@ -27,7 +29,7 @@ struct WalRecord {
 //
 //   crc32 : u32   CRC-32 of everything after this field
 //   len   : u32   number of bytes after this field
-//   type  : u8    1 = put, 2 = delete
+//   type  : u8    1 = put, 2 = delete, 3 = batch
 //   klen  : u32
 //   vlen  : u32
 //   key   : klen bytes
@@ -48,8 +50,9 @@ class Wal {
   // order. *valid_bytes (optional) is the length of the intact prefix.
   Status Replay(const std::function<void(const WalRecord&)>& fn, uint64_t* valid_bytes = nullptr);
 
-  // Append records as one write (and fsync when sync is true). Either all of
-  // them are applied after a crash or the torn tail is dropped on replay.
+  // Append records as one write (and fsync when sync is true). Each record
+  // has its own checksum, so a torn write can keep a prefix of them; use one
+  // kBatch record when several changes must be all-or-nothing.
   Status Append(const std::vector<WalRecord>& records, bool sync);
 
   uint64_t size_bytes() const { return end_; }

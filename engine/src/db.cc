@@ -10,6 +10,8 @@
 #include <queue>
 #include <system_error>
 
+#include "coding.h"
+
 namespace uringkv {
 namespace {
 
@@ -27,6 +29,41 @@ std::optional<uint64_t> ParseNumber(const std::string& name, std::string_view pr
   const std::string digits = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
   if (digits.empty() || !std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return c >= '0' && c <= '9'; })) return std::nullopt;
   return std::stoull(digits);
+}
+
+// Batch record value: count u32, then per op: type u8 | klen u32 | vlen u32 | key | value
+std::string EncodeBatch(const std::vector<WalRecord>& ops) {
+  std::string out;
+  coding::PutU32(&out, static_cast<uint32_t>(ops.size()));
+  for (const WalRecord& op : ops) {
+    out.push_back(static_cast<char>(op.type));
+    coding::PutU32(&out, static_cast<uint32_t>(op.key.size()));
+    coding::PutU32(&out, static_cast<uint32_t>(op.value.size()));
+    out += op.key;
+    out += op.value;
+  }
+  return out;
+}
+
+bool DecodeBatch(std::string_view in, std::vector<WalRecord>* ops) {
+  if (in.size() < 4) return false;
+  const uint32_t count = coding::GetU32(in.data());
+  size_t pos = 4;
+  ops->clear();
+  for (uint32_t i = 0; i < count; ++i) {
+    if (in.size() - pos < 9) return false;
+    const auto type = static_cast<RecordType>(static_cast<unsigned char>(in[pos]));
+    const uint32_t klen = coding::GetU32(in.data() + pos + 1);
+    const uint32_t vlen = coding::GetU32(in.data() + pos + 5);
+    pos += 9;
+    if ((type != RecordType::kPut && type != RecordType::kDelete) ||
+        in.size() - pos < static_cast<uint64_t>(klen) + vlen) {
+      return false;
+    }
+    ops->push_back({type, std::string(in.substr(pos, klen)), std::string(in.substr(pos + klen, vlen))});
+    pos += klen + vlen;
+  }
+  return pos == in.size();
 }
 
 // fsync a directory so that file creations, renames and deletions in it are
@@ -109,12 +146,16 @@ Status DB::Recover() {
     tables_.push_back(std::move(t));
   }
 
-  auto apply = [this](const WalRecord& r) {
-    memtable_bytes_ += r.key.size() + r.value.size() + kEntryOverhead;
-    if (r.type == RecordType::kPut) {
-      memtable_.insert_or_assign(r.key, r.value);
-    } else {
-      memtable_.insert_or_assign(r.key, std::nullopt);
+  Status batch_status;
+  std::vector<WalRecord> batch_ops;
+  auto apply = [&](const WalRecord& r) {
+    if (r.type != RecordType::kBatch) {
+      ApplyToMemtable(r);
+    } else if (DecodeBatch(r.value, &batch_ops)) {
+      for (const WalRecord& op : batch_ops) ApplyToMemtable(op);
+    } else if (batch_status.ok()) {
+      // the checksum matched, so this is a bug or deliberate damage, not a torn write
+      batch_status = Status::Corruption("wal: malformed batch record");
     }
   };
 
@@ -125,6 +166,7 @@ Status DB::Recover() {
     if (!s.ok()) return s;
     s = wal->Replay(apply);
     if (!s.ok()) return s;
+    if (!batch_status.ok()) return batch_status;
     if (i + 1 < wals.size()) {
       old_wals_.push_back(wals[i]);  // closed now, deleted at the next flush
     } else {
@@ -217,27 +259,44 @@ Status DB::Flush() {
   return FlushLocked();
 }
 
-Status DB::Write(RecordType type, std::string_view key, std::string_view value) {
-  if (key.empty()) return Status::InvalidArgument("key must not be empty");
+void DB::ApplyToMemtable(const WalRecord& op) {
+  if (op.type == RecordType::kPut) {
+    memtable_.insert_or_assign(op.key, op.value);
+  } else {
+    memtable_.insert_or_assign(op.key, std::nullopt);
+  }
+  memtable_bytes_ += op.key.size() + op.value.size() + kEntryOverhead;
+}
+
+Status DB::Write(const WriteBatch& batch) {
+  if (batch.empty()) return Status::OK();
+  for (const WalRecord& op : batch.ops_) {
+    if (op.key.empty()) return Status::InvalidArgument("key must not be empty");
+  }
   std::lock_guard<std::mutex> lock(mu_);
   // Log first, then apply: a write only becomes visible once it is in the WAL.
-  Status s = wal_->Append({WalRecord{type, std::string(key), std::string(value)}}, options_.sync);
+  // A single op is logged as a plain record; several as one kBatch record.
+  Status s = batch.ops_.size() == 1
+                 ? wal_->Append(batch.ops_, options_.sync)
+                 : wal_->Append({WalRecord{RecordType::kBatch, "", EncodeBatch(batch.ops_)}},
+                                options_.sync);
   if (!s.ok()) return s;
-  if (type == RecordType::kPut) {
-    memtable_.insert_or_assign(std::string(key), std::string(value));
-  } else {
-    memtable_.insert_or_assign(std::string(key), std::nullopt);
-  }
-  memtable_bytes_ += key.size() + value.size() + kEntryOverhead;
+  for (const WalRecord& op : batch.ops_) ApplyToMemtable(op);
   if (memtable_bytes_ >= options_.memtable_bytes) return FlushLocked();
   return Status::OK();
 }
 
 Status DB::Put(std::string_view key, std::string_view value) {
-  return Write(RecordType::kPut, key, value);
+  WriteBatch b;
+  b.Put(key, value);
+  return Write(b);
 }
 
-Status DB::Delete(std::string_view key) { return Write(RecordType::kDelete, key, {}); }
+Status DB::Delete(std::string_view key) {
+  WriteBatch b;
+  b.Delete(key);
+  return Write(b);
+}
 
 Status DB::Get(std::string_view key, std::string* value) const {
   std::lock_guard<std::mutex> lock(mu_);

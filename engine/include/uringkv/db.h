@@ -27,6 +27,23 @@ struct Options {
   size_t block_size = 4096;  // SSTable data block size
 };
 
+// Several puts and deletes applied atomically: after a crash either all of
+// them are present or none. Later operations on the same key win.
+class WriteBatch {
+ public:
+  void Put(std::string_view key, std::string_view value) {
+    ops_.push_back({RecordType::kPut, std::string(key), std::string(value)});
+  }
+  void Delete(std::string_view key) { ops_.push_back({RecordType::kDelete, std::string(key), {}}); }
+  void Clear() { ops_.clear(); }
+  size_t size() const { return ops_.size(); }
+  bool empty() const { return ops_.empty(); }
+
+ private:
+  friend class DB;
+  std::vector<WalRecord> ops_;
+};
+
 // The single-node engine (layer L1).
 //
 // Directory layout:
@@ -51,6 +68,9 @@ class DB {
 
   Status Put(std::string_view key, std::string_view value);
   Status Delete(std::string_view key);
+  // All of the batch or none of it survives a crash (one WAL record, one
+  // checksum). Empty keys are rejected before anything is written.
+  Status Write(const WriteBatch& batch);
   // NotFound if the key is absent or deleted.
   Status Get(std::string_view key, std::string* value) const;
 
@@ -80,7 +100,7 @@ class DB {
   };
 
   DB() = default;
-  Status Write(RecordType type, std::string_view key, std::string_view value);
+  void ApplyToMemtable(const WalRecord& op);
   Status FlushLocked();
   Status Recover();
   std::string WalPath(uint64_t number) const;

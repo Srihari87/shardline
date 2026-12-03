@@ -73,7 +73,8 @@ Status Wal::Replay(const std::function<void(const WalRecord&)>& fn, uint64_t* va
       const auto type = static_cast<RecordType>(static_cast<unsigned char>(body[0]));
       const uint32_t klen = GetU32(body + 1);
       const uint32_t vlen = GetU32(body + 5);
-      if ((type != RecordType::kPut && type != RecordType::kDelete) ||
+      if ((type != RecordType::kPut && type != RecordType::kDelete &&
+           type != RecordType::kBatch) ||
           static_cast<uint64_t>(kBodyFixedSize) + klen + vlen != len) {
         stop = true;
         break;

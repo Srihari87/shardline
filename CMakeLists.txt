@@ -41,6 +41,7 @@ endif()
 add_subdirectory(engine)
 add_subdirectory(bench)
 add_subdirectory(tools)
+add_subdirectory(exchange)
 
 if(URINGKV_BUILD_TESTS)
   enable_testing()

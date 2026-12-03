@@ -27,5 +27,9 @@ for b in "${BACKENDS[@]}"; do
   chaos/crash_test.sh "${CRASH_ROUNDS:-10}" "$b" "$BUILD" | tail -1
   echo "== benchmark smoke: $b"
   "$BUILD/bench/uringkv_bench" --backend "$b" --ops 5000 --sync 0
+  echo "== exchange crash test: $b"
+  chaos/exchange_crash_test.sh "${CRASH_ROUNDS:-10}" "$b" "$BUILD" | tail -1
+  echo "== exchange benchmark smoke: $b"
+  "$BUILD/exchange/exchange_bench" --backend "$b" --orders 5000
 done
 echo "ALL CHECKS PASSED"
