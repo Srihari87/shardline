@@ -1,10 +1,10 @@
-// uringkv-cli talks to the coordinator.
+// shardline-cli talks to the coordinator.
 //
-//	uringkv-cli [-addr localhost:7100] put KEY VALUE | get KEY | del KEY
-//	uringkv-cli scan [START [END [LIMIT]]]
-//	uringkv-cli query count|sum|min|max [-start S] [-end E] [-prefix P] [-no-pushdown]
-//	uringkv-cli submit count|sum|min|max [...same flags]  |  status ID  |  cancel ID
-//	uringkv-cli load N        write N demo keys with numeric values
+//	shardline-cli [-addr localhost:7100] put KEY VALUE | get KEY | del KEY
+//	shardline-cli scan [START [END [LIMIT]]]
+//	shardline-cli query count|sum|min|max [-start S] [-end E] [-prefix P] [-no-pushdown]
+//	shardline-cli submit count|sum|min|max [...same flags]  |  status ID  |  cancel ID
+//	shardline-cli load N        write N demo keys with numeric values
 package main
 
 import (
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Srihari87/uringkv/cluster/kvpb"
+	"github.com/Srihari87/shardline/cluster/kvpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -48,7 +48,7 @@ func main() {
 	flag.Parse()
 	args := flag.Args()
 	if len(args) == 0 {
-		die("usage: uringkv-cli put|get|del|scan|query|submit|status|cancel|load ...")
+		die("usage: shardline-cli put|get|del|scan|query|submit|status|cancel|load ...")
 	}
 	conn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {

@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-IMAGE=uringkv-dev
+IMAGE=shardline-dev
 docker build -q -t "$IMAGE" -f docker/Dockerfile.dev docker >/dev/null
 
 # seccomp=unconfined: Docker's default profile blocks io_uring syscalls.

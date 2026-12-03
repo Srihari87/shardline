@@ -13,6 +13,6 @@ RUN cluster/build-engine.sh > /tmp/cgo.env \
 FROM ubuntu:24.04
 RUN apt-get update && apt-get install -y --no-install-recommends liburing2 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --home /data uringkv && mkdir -p /data && chown uringkv /data
+    && useradd --system --home /data shardline && mkdir -p /data && chown shardline /data
 COPY --from=build /out/ /usr/local/bin/
-USER uringkv
+USER shardline

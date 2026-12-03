@@ -1,8 +1,8 @@
-#include "uringkv/status.h"
+#include "shardline/status.h"
 
 #include <cstring>
 
-namespace uringkv {
+namespace shardline {
 
 Status Status::FromErrno(const std::string& what, int err) {
   return IOError(what + ": " + std::strerror(err));
@@ -21,4 +21,4 @@ std::string Status::ToString() const {
   return message_.empty() ? std::string(name) : std::string(name) + ": " + message_;
 }
 
-}  // namespace uringkv
+}  // namespace shardline

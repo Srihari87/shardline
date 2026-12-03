@@ -3,7 +3,7 @@
 #include <string>
 #include <utility>
 
-namespace uringkv {
+namespace shardline {
 
 // Result of an operation. Errors carry a code and a human-readable message;
 // nothing in the engine throws across its public API.
@@ -38,4 +38,4 @@ class Status {
   std::string message_;
 };
 
-}  // namespace uringkv
+}  // namespace shardline

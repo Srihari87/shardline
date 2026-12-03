@@ -10,11 +10,11 @@
 #include <string_view>
 #include <vector>
 
-#include "uringkv/block_cache.h"
-#include "uringkv/io_backend.h"
-#include "uringkv/status.h"
+#include "shardline/block_cache.h"
+#include "shardline/io_backend.h"
+#include "shardline/status.h"
 
-namespace uringkv {
+namespace shardline {
 
 // SSTable: an immutable, sorted file of key-value entries. The memtable is
 // flushed to one of these when it fills up, and compaction merges them.
@@ -187,4 +187,4 @@ class SstReader {
   uint64_t file_size_ = 0;
 };
 
-}  // namespace uringkv
+}  // namespace shardline

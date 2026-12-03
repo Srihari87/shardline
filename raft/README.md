@@ -21,7 +21,7 @@ machine fails.
 
 1. Start with a C++ Raft library (eBay **NuRaft** or Baidu **braft**) to get
    a working replicated shard quickly.
-2. Wire its state machine to `uringkv::DB`.
+2. Wire its state machine to `shardline::DB`.
 3. Fault-injection tests in `chaos/`: kill the leader, partition the network,
    restart nodes; check that no acknowledged write is lost.
 4. Stretch: write our own Raft and compare it to the library.

@@ -6,9 +6,9 @@
 #include <span>
 #include <string_view>
 
-#include "uringkv/status.h"
+#include "shardline/status.h"
 
-namespace uringkv {
+namespace shardline {
 
 // One positional write. The buffer must stay valid until write_batch returns.
 struct WriteOp {
@@ -99,4 +99,4 @@ bool io_uring_available();
 // Every backend name make_backend knows, available here or not.
 std::span<const std::string_view> all_backend_names();
 
-}  // namespace uringkv
+}  // namespace shardline

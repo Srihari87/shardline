@@ -1,4 +1,4 @@
-#include "uringkv/db.h"
+#include "shardline/db.h"
 
 #include <gtest/gtest.h>
 
@@ -11,7 +11,7 @@
 
 #include "test_util.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 class DBTest : public ::testing::TestWithParam<std::string> {
@@ -394,4 +394,4 @@ INSTANTIATE_TEST_SUITE_P(Backends, DBTest, ::testing::ValuesIn(test::CoreBackend
                          [](const auto& info) { return info.param; });
 
 }  // namespace
-}  // namespace uringkv
+}  // namespace shardline

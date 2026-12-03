@@ -14,13 +14,13 @@
 #include <thread>
 #include <vector>
 
-#include "uringkv/block_cache.h"
-#include "uringkv/io_backend.h"
-#include "uringkv/sstable.h"
-#include "uringkv/status.h"
-#include "uringkv/wal.h"
+#include "shardline/block_cache.h"
+#include "shardline/io_backend.h"
+#include "shardline/sstable.h"
+#include "shardline/status.h"
+#include "shardline/wal.h"
 
-namespace uringkv {
+namespace shardline {
 
 struct Options {
   std::string dir;  // created if missing
@@ -237,4 +237,4 @@ class DB {
   DBStats stats_;
 };
 
-}  // namespace uringkv
+}  // namespace shardline

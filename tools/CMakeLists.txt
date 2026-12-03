@@ -1,2 +1,2 @@
-add_executable(uringkv_crashtool crashtool.cc)
-target_link_libraries(uringkv_crashtool PRIVATE uringkv_engine)
+add_executable(shardline_crashtool crashtool.cc)
+target_link_libraries(shardline_crashtool PRIVATE shardline_engine)

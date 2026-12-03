@@ -1,8 +1,8 @@
-#include "uringkv/crc32.h"
+#include "shardline/crc32.h"
 
 #include <array>
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 // Table for the reflected polynomial 0xEDB88320, built at compile time.
@@ -27,4 +27,4 @@ uint32_t crc32(const void* data, size_t len, uint32_t seed) {
   return ~c;
 }
 
-}  // namespace uringkv
+}  // namespace shardline

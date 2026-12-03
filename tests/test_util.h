@@ -6,9 +6,9 @@
 #include <string>
 #include <vector>
 
-#include "uringkv/io_backend.h"
+#include "shardline/io_backend.h"
 
-namespace uringkv::test {
+namespace shardline::test {
 
 // A fresh directory under the system temp dir, removed when it goes out of scope.
 class TempDir {
@@ -16,7 +16,7 @@ class TempDir {
   TempDir() {
     std::random_device rd;
     path_ = std::filesystem::temp_directory_path() /
-            ("uringkv-test-" + std::to_string(rd()) + std::to_string(rd()));
+            ("shardline-test-" + std::to_string(rd()) + std::to_string(rd()));
     std::filesystem::create_directories(path_);
   }
   ~TempDir() {
@@ -34,10 +34,10 @@ class TempDir {
 // The heavier DB and exchange suites: pread and plain io_uring. The SQPOLL and
 // registered-file variants change only how I/O is submitted, so they run the
 // I/O, SSTable and phase 2/3 suites (which include compaction's file churn).
-// Set URINGKV_ALL_BACKENDS=1 to run everything on every variant.
+// Set SHARDLINE_ALL_BACKENDS=1 to run everything on every variant.
 inline std::vector<std::string> AvailableBackends();
 inline std::vector<std::string> CoreBackends() {
-  const char* all = std::getenv("URINGKV_ALL_BACKENDS");
+  const char* all = std::getenv("SHARDLINE_ALL_BACKENDS");
   if (all != nullptr && std::string(all) == "1") return AvailableBackends();
   std::vector<std::string> names{"pread"};
   if (backend_available("io_uring")) names.emplace_back("io_uring");
@@ -52,4 +52,4 @@ inline std::vector<std::string> AvailableBackends() {
   return names;
 }
 
-}  // namespace uringkv::test
+}  // namespace shardline::test

@@ -10,9 +10,9 @@
 #include <thread>
 
 #include "test_util.h"
-#include "uringkv/db.h"
+#include "shardline/db.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 namespace fs = std::filesystem;
@@ -281,4 +281,4 @@ INSTANTIATE_TEST_SUITE_P(Backends, DBPhase3Test, ::testing::ValuesIn(test::Avail
                          [](const auto& info) { return info.param; });
 
 }  // namespace
-}  // namespace uringkv
+}  // namespace shardline

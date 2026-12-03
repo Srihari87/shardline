@@ -10,7 +10,7 @@ FetchContent_Declare(
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
-add_executable(uringkv_tests
+add_executable(shardline_tests
   crc32_test.cc
   wal_test.cc
   db_test.cc
@@ -20,8 +20,8 @@ add_executable(uringkv_tests
   db_phase2_test.cc
   db_phase3_test.cc
 )
-target_link_libraries(uringkv_tests PRIVATE uringkv_engine uringkv_exchange GTest::gtest_main)
+target_link_libraries(shardline_tests PRIVATE shardline_engine shardline_exchange GTest::gtest_main)
 
 include(GoogleTest)
 # Listing tests creates io_uring rings; give slow VMs time.
-gtest_discover_tests(uringkv_tests DISCOVERY_TIMEOUT 120)
+gtest_discover_tests(shardline_tests DISCOVERY_TIMEOUT 120)

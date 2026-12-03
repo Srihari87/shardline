@@ -1,4 +1,4 @@
-# uringkv
+# Shardline
 
 A crash-safe, log-structured key-value store in **C++20** that does its disk
 I/O through Linux **io_uring**, with a sharded distributed layer in **Go**
@@ -72,7 +72,7 @@ real hardware.
 
 ```bash
 brew install cmake
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DURINGKV_SANITIZE=ON
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSHARDLINE_SANITIZE=ON
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
@@ -97,9 +97,9 @@ Need a free Linux machine? See [docs/SETUP.md](docs/SETUP.md).
 
 ```bash
 docker compose up --build -d
-docker compose exec coord uringkv-cli load 20000
-docker compose exec coord uringkv-cli query sum            # pushdown
-docker compose exec coord uringkv-cli query sum -no-pushdown
+docker compose exec coord shardline-cli load 20000
+docker compose exec coord shardline-cli query sum            # pushdown
+docker compose exec coord shardline-cli query sum -no-pushdown
 ```
 
 More in [cluster/README.md](cluster/README.md).
@@ -107,9 +107,9 @@ More in [cluster/README.md](cluster/README.md).
 ### Benchmark and crash test
 
 ```bash
-cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release -DURINGKV_BUILD_TESTS=OFF
+cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release -DSHARDLINE_BUILD_TESTS=OFF
 cmake --build build-rel -j
-build-rel/bench/uringkv_bench --backend io_uring --ops 100000 --threads 8 --sync 1
+build-rel/bench/shardline_bench --backend io_uring --ops 100000 --threads 8 --sync 1
 bench/matrix.sh build-rel        # backend x threads x sync
 chaos/crash_test.sh 50 io_uring build-rel
 ```
@@ -117,15 +117,15 @@ chaos/crash_test.sh 50 io_uring build-rel
 ## Using the engine
 
 ```cpp
-#include "uringkv/db.h"
+#include "shardline/db.h"
 
-uringkv::Options opts;
+shardline::Options opts;
 opts.dir = "/tmp/mydb";
 opts.backend = "io_uring";   // or "pread"
 opts.sync = true;            // fsync the WAL before Put returns
 
-std::unique_ptr<uringkv::DB> db;
-uringkv::Status s = uringkv::DB::Open(opts, &db);
+std::unique_ptr<shardline::DB> db;
+shardline::Status s = shardline::DB::Open(opts, &db);
 s = db->Put("user:42", "Srihari");
 std::string value;
 s = db->Get("user:42", &value);   // value == "Srihari"
@@ -138,7 +138,7 @@ s = db->Delete("user:42");
 |---|---|
 | `engine/` | C++ engine: `db`, `wal`, `sstable`, `block_cache`, I/O backends, C API (`c.h`) |
 | `tests/` | GoogleTest suites, parameterized over backends |
-| `bench/` | `uringkv_bench` and `matrix.sh` |
+| `bench/` | `shardline_bench` and `matrix.sh` |
 | `cluster/` | Go: shard map, meta, node, coordinator, CLI, integration tests |
 | `exchange/` | Durable matching engine (uses tick2trade's order book) |
 | `chaos/`, `tools/` | Crash tests and their drivers |

@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-namespace uringkv::bloom {
+namespace shardline::bloom {
 
 inline uint32_t Hash(std::string_view key) {
   // FNV-1a, then a final avalanche so nearby keys spread across the array.
@@ -67,4 +67,4 @@ inline bool MayContain(std::string_view filter, uint32_t h) {
   return true;
 }
 
-}  // namespace uringkv::bloom
+}  // namespace shardline::bloom

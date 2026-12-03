@@ -13,10 +13,10 @@ set -euo pipefail
 ROUNDS="${1:-20}"
 BACKEND="${2:-pread}"
 BUILD="${3:-build}"
-TOOL="$BUILD/tools/uringkv_crashtool"
+TOOL="$BUILD/tools/shardline_crashtool"
 [ -x "$TOOL" ] || { echo "build first: $TOOL not found" >&2; exit 2; }
 
-DIR="$(mktemp -d "${TMPDIR:-/tmp}/uringkv-crash.XXXXXX")"
+DIR="$(mktemp -d "${TMPDIR:-/tmp}/shardline-crash.XXXXXX")"
 LOG="$DIR/writer.log"
 trap 'rm -rf "$DIR"' EXIT
 

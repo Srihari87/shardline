@@ -1,6 +1,6 @@
 // Latency/throughput micro-benchmark for the single-node engine.
 //
-//   uringkv_bench --backend io_uring --ops 100000 --threads 8 --sync 1
+//   shardline_bench --backend io_uring --ops 100000 --threads 8 --sync 1
 //
 // Phases, each timed per operation (p50/p99/p99.9/max):
 //   put       --ops keys written by --threads writers (group commit shares
@@ -25,7 +25,7 @@
 #include <thread>
 #include <vector>
 
-#include "uringkv/db.h"
+#include "shardline/db.h"
 
 namespace {
 
@@ -45,7 +45,7 @@ struct Args {
 
 void Usage() {
   std::fprintf(stderr,
-               "usage: uringkv_bench [--backend NAME] [--ops N] [--value-size BYTES] [--threads N]\n"
+               "usage: shardline_bench [--backend NAME] [--ops N] [--value-size BYTES] [--threads N]\n"
                "                     [--sync 0|1] [--cache-mb N] [--dir PATH] [--keep] [--csv]\n");
 }
 
@@ -148,17 +148,17 @@ int main(int argc, char** argv) {
   const bool temp_dir = args.dir.empty();
   if (temp_dir) {
     args.dir = (std::filesystem::temp_directory_path() /
-                ("uringkv-bench-" + std::to_string(std::random_device{}()))).string();
+                ("shardline-bench-" + std::to_string(std::random_device{}()))).string();
   }
   std::filesystem::remove_all(args.dir);
 
-  uringkv::Options opts;
+  shardline::Options opts;
   opts.dir = args.dir;
   opts.backend = args.backend;
   opts.sync = args.sync;
   opts.block_cache_bytes = args.cache_mb << 20;
-  std::unique_ptr<uringkv::DB> db;
-  uringkv::Status s = uringkv::DB::Open(opts, &db);
+  std::unique_ptr<shardline::DB> db;
+  shardline::Status s = shardline::DB::Open(opts, &db);
   if (!s.ok()) {
     std::fprintf(stderr, "open: %s\n", s.ToString().c_str());
     return 1;
@@ -208,7 +208,7 @@ int main(int argc, char** argv) {
   Report(args, "scan100", lat, secs);
 
   if (!args.csv) {
-    const uringkv::DBStats st = db->stats();
+    const shardline::DBStats st = db->stats();
     std::printf("writes=%llu wal_appends=%llu wal_syncs=%llu flushes=%llu sstables=%zu "
                 "cache_hits=%llu cache_misses=%llu\n",
                 static_cast<unsigned long long>(st.writes),

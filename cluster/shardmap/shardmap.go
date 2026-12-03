@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/Srihari87/uringkv/cluster/kvpb"
+	"github.com/Srihari87/shardline/cluster/kvpb"
 	"google.golang.org/protobuf/proto"
 )
 

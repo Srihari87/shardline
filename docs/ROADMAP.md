@@ -61,7 +61,7 @@ Goal: show *when* and *why* io_uring beats blocking I/O, with numbers.
 - [x] Snapshot reads: multi-version memtable (sequence numbers), reads do I/O
       without the lock, scans see a consistent snapshot and may call the DB
 - [x] `DB::CompactAll`, write stalls and amplification counters in `DBStats`
-- [x] ThreadSanitizer build (`-DURINGKV_TSAN=ON`), run in CI
+- [x] ThreadSanitizer build (`-DSHARDLINE_TSAN=ON`), run in CI
 - [ ] Table cache (cap open files): compaction already keeps the table count
       small (tests assert < 16 after 20k writes)
 - [ ] Leveled compaction and a RocksDB/YCSB comparison

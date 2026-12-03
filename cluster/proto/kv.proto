@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package uringkv;
+package shardline;
 
-option go_package = "github.com/Srihari87/uringkv/cluster/kvpb";
+option go_package = "github.com/Srihari87/shardline/cluster/kvpb";
 
 // ── shard map (metadata service) ────────────────────────────────────────────
 

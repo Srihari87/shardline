@@ -1,14 +1,14 @@
-// Package engine wraps the C++ storage engine (engine/include/uringkv/c.h)
+// Package engine wraps the C++ storage engine (engine/include/shardline/c.h)
 // for Go through cgo. Build the C library first: cluster/build-engine.sh.
 package engine
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../engine/include
-#cgo LDFLAGS: -luringkv_c -luringkv_engine
+#cgo LDFLAGS: -lshardline_c -lshardline_engine
 #cgo linux LDFLAGS: -luring -lstdc++ -lm
 #cgo darwin LDFLAGS: -lc++
 #include <stdlib.h>
-#include "uringkv/c.h"
+#include "shardline/c.h"
 */
 import "C"
 
@@ -26,7 +26,7 @@ var ErrClosed = errors.New("engine: database is closed")
 // waits for calls in progress and makes later calls fail with ErrClosed.
 type DB struct {
 	mu sync.RWMutex
-	p  *C.uringkv_db
+	p  *C.shardline_db
 }
 
 // KV is one key-value pair returned by Scan.
@@ -43,7 +43,7 @@ func takeErr(e *C.char) error {
 	if e == nil {
 		return errors.New("engine: unknown error")
 	}
-	defer C.uringkv_free(unsafe.Pointer(e))
+	defer C.shardline_free(unsafe.Pointer(e))
 	return errors.New("engine: " + C.GoString(e))
 }
 
@@ -65,7 +65,7 @@ func Open(dir, backend string, sync bool, memtableBytes int) (*DB, error) {
 		s = 1
 	}
 	var cerr *C.char
-	p := C.uringkv_open(cdir, cbackend, s, C.size_t(memtableBytes), &cerr)
+	p := C.shardline_open(cdir, cbackend, s, C.size_t(memtableBytes), &cerr)
 	if p == nil {
 		return nil, takeErr(cerr)
 	}
@@ -78,7 +78,7 @@ func (d *DB) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.p != nil {
-		C.uringkv_close(d.p)
+		C.shardline_close(d.p)
 		d.p = nil
 	}
 }
@@ -90,7 +90,7 @@ func (d *DB) Put(key, value []byte) error {
 		return ErrClosed
 	}
 	var cerr *C.char
-	if C.uringkv_put(d.p, ptr(key), C.size_t(len(key)), ptr(value), C.size_t(len(value)), &cerr) != 0 {
+	if C.shardline_put(d.p, ptr(key), C.size_t(len(key)), ptr(value), C.size_t(len(value)), &cerr) != 0 {
 		return takeErr(cerr)
 	}
 	return nil
@@ -103,7 +103,7 @@ func (d *DB) Delete(key []byte) error {
 		return ErrClosed
 	}
 	var cerr *C.char
-	if C.uringkv_delete(d.p, ptr(key), C.size_t(len(key)), &cerr) != 0 {
+	if C.shardline_delete(d.p, ptr(key), C.size_t(len(key)), &cerr) != 0 {
 		return takeErr(cerr)
 	}
 	return nil
@@ -119,9 +119,9 @@ func (d *DB) Get(key []byte) ([]byte, bool, error) {
 	var val *C.char
 	var vlen C.size_t
 	var cerr *C.char
-	switch C.uringkv_get(d.p, ptr(key), C.size_t(len(key)), &val, &vlen, &cerr) {
+	switch C.shardline_get(d.p, ptr(key), C.size_t(len(key)), &val, &vlen, &cerr) {
 	case 0:
-		defer C.uringkv_free(unsafe.Pointer(val))
+		defer C.shardline_free(unsafe.Pointer(val))
 		return C.GoBytes(unsafe.Pointer(val), C.int(vlen)), true, nil
 	case 1:
 		return nil, false, nil
@@ -142,11 +142,11 @@ func (d *DB) Scan(start, end []byte, limit int) (pairs []KV, more bool, err erro
 	var blen C.size_t
 	var cmore C.int
 	var cerr *C.char
-	if C.uringkv_scan(d.p, ptr(start), C.size_t(len(start)), ptr(end), C.size_t(len(end)),
+	if C.shardline_scan(d.p, ptr(start), C.size_t(len(start)), ptr(end), C.size_t(len(end)),
 		C.size_t(limit), &buf, &blen, &cmore, &cerr) != 0 {
 		return nil, false, takeErr(cerr)
 	}
-	defer C.uringkv_free(unsafe.Pointer(buf))
+	defer C.shardline_free(unsafe.Pointer(buf))
 	raw := C.GoBytes(unsafe.Pointer(buf), C.int(blen))
 	for len(raw) > 0 {
 		if len(raw) < 8 {
@@ -173,7 +173,7 @@ func (d *DB) Aggregate(start, end, prefix []byte) (Partial, error) {
 	var count, numeric, skipped, scanned C.uint64_t
 	var sum, mn, mx C.int64_t
 	var cerr *C.char
-	if C.uringkv_aggregate(d.p, ptr(start), C.size_t(len(start)), ptr(end), C.size_t(len(end)),
+	if C.shardline_aggregate(d.p, ptr(start), C.size_t(len(start)), ptr(end), C.size_t(len(end)),
 		ptr(prefix), C.size_t(len(prefix)), &count, &numeric, &skipped, &sum, &mn, &mx, &scanned, &cerr) != 0 {
 		return Partial{}, takeErr(cerr)
 	}

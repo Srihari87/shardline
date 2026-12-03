@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <string>
 
-namespace uringkv::coding {
+namespace shardline::coding {
 
 inline void PutU32(std::string* dst, uint32_t v) {
   for (int i = 0; i < 4; ++i) dst->push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
@@ -28,4 +28,4 @@ inline uint64_t GetU64(const char* p) {
   return v;
 }
 
-}  // namespace uringkv::coding
+}  // namespace shardline::coding

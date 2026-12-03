@@ -1,2 +1,2 @@
-add_executable(uringkv_bench bench.cc)
-target_link_libraries(uringkv_bench PRIVATE uringkv_engine)
+add_executable(shardline_bench bench.cc)
+target_link_libraries(shardline_bench PRIVATE shardline_engine)

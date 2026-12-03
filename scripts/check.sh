@@ -16,7 +16,7 @@ stamp() { echo "== [$(date +%H:%M:%S)] $*"; }
 if has build; then
   stamp "configure + build ($BUILD)"
   cmake -S . -B "$BUILD" -G "$(command -v ninja >/dev/null && echo Ninja || echo 'Unix Makefiles')" \
-    -DCMAKE_BUILD_TYPE=Debug -DURINGKV_SANITIZE=ON >/dev/null
+    -DCMAKE_BUILD_TYPE=Debug -DSHARDLINE_SANITIZE=ON >/dev/null
   cmake --build "$BUILD" -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 fi
 
@@ -28,7 +28,7 @@ fi
 
 if has chaos; then
   BACKENDS=(pread)
-  if "$BUILD/bench/uringkv_bench" --backend io_uring --ops 1 --sync 0 >/dev/null 2>&1; then
+  if "$BUILD/bench/shardline_bench" --backend io_uring --ops 1 --sync 0 >/dev/null 2>&1; then
     BACKENDS+=(io_uring)
   else
     echo "(io_uring backend not available here: macOS, old kernel, or blocked by seccomp)"
@@ -37,7 +37,7 @@ if has chaos; then
     stamp "crash test: $b"
     chaos/crash_test.sh "${CRASH_ROUNDS:-10}" "$b" "$BUILD"
     stamp "benchmark smoke: $b"
-    "$BUILD/bench/uringkv_bench" --backend "$b" --ops 5000 --sync 0
+    "$BUILD/bench/shardline_bench" --backend "$b" --ops 5000 --sync 0
     stamp "exchange crash test: $b"
     chaos/exchange_crash_test.sh "${CRASH_ROUNDS:-10}" "$b" "$BUILD"
     stamp "exchange benchmark smoke: $b"

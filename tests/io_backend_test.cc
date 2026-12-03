@@ -1,4 +1,4 @@
-#include "uringkv/io_backend.h"
+#include "shardline/io_backend.h"
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
@@ -9,7 +9,7 @@
 
 #include "test_util.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 class IoBackendTest : public ::testing::TestWithParam<std::string> {
@@ -117,4 +117,4 @@ INSTANTIATE_TEST_SUITE_P(Backends, IoBackendTest, ::testing::ValuesIn(test::Avai
                          [](const auto& info) { return info.param; });
 
 }  // namespace
-}  // namespace uringkv
+}  // namespace shardline

@@ -1,10 +1,10 @@
-#include "uringkv/crc32.h"
+#include "shardline/crc32.h"
 
 #include <gtest/gtest.h>
 
 #include <string>
 
-namespace uringkv {
+namespace shardline {
 
 TEST(Crc32, StandardCheckValue) {
   const std::string s = "123456789";
@@ -20,4 +20,4 @@ TEST(Crc32, IncrementalMatchesOneShot) {
   EXPECT_EQ(whole, part);
 }
 
-}  // namespace uringkv
+}  // namespace shardline

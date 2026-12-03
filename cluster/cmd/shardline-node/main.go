@@ -1,6 +1,6 @@
-// uringkv-node serves the shards the metadata service assigns to -advertise.
+// shardline-node serves the shards the metadata service assigns to -advertise.
 //
-//	uringkv-node -listen :7001 -advertise node1:7001 -dir /data -meta meta:7000
+//	shardline-node -listen :7001 -advertise node1:7001 -dir /data -meta meta:7000
 package main
 
 import (
@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Srihari87/uringkv/cluster/kvpb"
-	"github.com/Srihari87/uringkv/cluster/node"
+	"github.com/Srihari87/shardline/cluster/kvpb"
+	"github.com/Srihari87/shardline/cluster/node"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )

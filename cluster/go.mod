@@ -1,4 +1,4 @@
-module github.com/Srihari87/uringkv/cluster
+module github.com/Srihari87/shardline/cluster
 
 go 1.22
 

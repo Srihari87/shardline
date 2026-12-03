@@ -18,11 +18,11 @@ Numbers are only worth reporting if someone else could reproduce them.
 ## Running
 
 ```bash
-cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release -DURINGKV_BUILD_TESTS=OFF
+cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release -DSHARDLINE_BUILD_TESTS=OFF
 cmake --build build-rel -j
 for b in pread io_uring; do
-  build-rel/bench/uringkv_bench --backend $b --ops 200000 --value-size 100 --sync 0
-  build-rel/bench/uringkv_bench --backend $b --ops 20000  --value-size 100 --sync 1
+  build-rel/bench/shardline_bench --backend $b --ops 200000 --value-size 100 --sync 0
+  build-rel/bench/shardline_bench --backend $b --ops 20000  --value-size 100 --sync 1
 done
 ```
 
@@ -33,7 +33,7 @@ it goes to the system temp directory, which may be RAM-backed `tmpfs`).
 
 ```bash
 sudo cpupower frequency-set -g performance     # fixed CPU frequency
-taskset -c 2 build-rel/bench/uringkv_bench ... # pin to one core
+taskset -c 2 build-rel/bench/shardline_bench ... # pin to one core
 sync; echo 3 | sudo tee /proc/sys/vm/drop_caches  # cold page cache between runs
 ```
 
@@ -43,8 +43,8 @@ sync; echo 3 | sudo tee /proc/sys/vm/drop_caches  # cold page cache between runs
 |---|---|
 | 1 | `pread` vs `io_uring`, with and without fsync |
 | 2 | + group commit (threads × sync), MultiGet batching, registered files, SQPOLL: `bench/matrix.sh` |
-| 3 | uringkv vs RocksDB on YCSB A–F; write/read/space amplification |
-| 4 | bytes moved with vs without pushdown (`uringkv-cli query ... -no-pushdown`); throughput vs shard count |
+| 3 | shardline vs RocksDB on YCSB A–F; write/read/space amplification |
+| 4 | bytes moved with vs without pushdown (`shardline-cli query ... -no-pushdown`); throughput vs shard count |
 | 5 | latency with replication; failover time under fault injection |
 
 ## Results log

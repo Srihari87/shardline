@@ -48,7 +48,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build liburing-dev
       - name: ThreadSanitizer build
         run: |
-          cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DURINGKV_TSAN=ON
+          cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSHARDLINE_TSAN=ON
           cmake --build build-tsan
       - name: Unit tests under TSan
         timeout-minutes: 15

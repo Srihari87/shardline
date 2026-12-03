@@ -1,4 +1,4 @@
-#include "uringkv/sstable.h"
+#include "shardline/sstable.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -10,9 +10,9 @@
 
 #include "bloom.h"
 #include "coding.h"
-#include "uringkv/crc32.h"
+#include "shardline/crc32.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 using coding::GetU32;
@@ -20,7 +20,7 @@ using coding::GetU64;
 using coding::PutU32;
 using coding::PutU64;
 
-constexpr uint64_t kMagic = 0x31545353564B5255ULL;  // "URKVSST1" read little-endian
+constexpr uint64_t kMagic = 0x5453534C44524853ULL;  // "SHRDLSST" read little-endian
 constexpr uint32_t kVersion = 2;  // 2 = with a bloom filter block
 // magic, version, index offset, index size, filter offset, filter size, entries, blocks
 constexpr size_t kFooterBody = 8 + 4 + 8 + 4 + 8 + 4 + 8 + 4;
@@ -438,4 +438,4 @@ Status SstReader::Iterator::Next() {
   return LoadBlock(block_index_ + 1);
 }
 
-}  // namespace uringkv
+}  // namespace shardline

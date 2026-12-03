@@ -7,7 +7,7 @@
 set -euo pipefail
 BUILD="${1:-build-linux-rel}"
 OPS="${2:-50000}"
-BENCH="$BUILD/bench/uringkv_bench"
+BENCH="$BUILD/bench/shardline_bench"
 [ -x "$BENCH" ] || { echo "build first: $BENCH" >&2; exit 2; }
 
 echo "| backend | threads | sync | phase | ops/s | p50 us | p99 us | p99.9 us |"

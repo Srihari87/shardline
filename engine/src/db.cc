@@ -1,4 +1,4 @@
-#include "uringkv/db.h"
+#include "shardline/db.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -14,9 +14,9 @@
 #include <system_error>
 
 #include "coding.h"
-#include "uringkv/crc32.h"
+#include "shardline/crc32.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 namespace fs = std::filesystem;
@@ -92,7 +92,7 @@ Status SyncDir(const std::string& dir) {
 
 // ── MANIFEST ────────────────────────────────────────────────────────────────
 //
-//   uringkv-manifest 1
+//   shardline-manifest 1
 //   next <next file number>
 //   log <oldest WAL still needed>
 //   table <number> <size>        one line per live SSTable, newest first
@@ -108,7 +108,7 @@ struct ManifestData {
 };
 
 std::string EncodeManifest(const ManifestData& m) {
-  std::string body = "uringkv-manifest 1\n";
+  std::string body = "shardline-manifest 1\n";
   body += "next " + std::to_string(m.next) + "\n";
   body += "log " + std::to_string(m.log) + "\n";
   for (const auto& [n, size] : m.tables) {
@@ -141,7 +141,7 @@ Status DecodeManifest(const std::string& text, ManifestData* m) {
 
   std::istringstream in(text.substr(0, crc_pos));
   std::string line;
-  if (!std::getline(in, line) || line != "uringkv-manifest 1") {
+  if (!std::getline(in, line) || line != "shardline-manifest 1") {
     return Status::Corruption("manifest: unknown header");
   }
   bool have_next = false, have_log = false;
@@ -1011,4 +1011,4 @@ uint64_t DB::wal_bytes() const {
   return wal_->size_bytes();
 }
 
-}  // namespace uringkv
+}  // namespace shardline

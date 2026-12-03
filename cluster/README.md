@@ -14,12 +14,12 @@ shard is its own engine directory, and a coordinator routes clients to them.
 
 | Package | What it does |
 |---|---|
-| `engine` | cgo binding to `engine/include/uringkv/c.h` |
+| `engine` | cgo binding to `engine/include/shardline/c.h` |
 | `shardmap` | range partitioning: validation, lookup, overlapping shards, clipping |
 | `meta` | serves the shard map; accepts an update only as version current+1 |
 | `node` | serves its shards; rejects keys it doesn't own ("wrong shard"); fault injection for tests |
 | `coordinator` | client API: routing, scans, scatter-gather queries, jobs |
-| `cmd/` | `uringkv-meta`, `uringkv-node`, `uringkv-coord`, `uringkv-cli` |
+| `cmd/` | `shardline-meta`, `shardline-node`, `shardline-coord`, `shardline-cli` |
 | `clustertest` | integration tests: a real cluster in one process over TCP |
 
 ## Design
@@ -39,7 +39,7 @@ silently overwrite each other.
 **Scatter-gather with pushdown.** A query (`COUNT`, `SUM`, `MIN`, `MAX` over
 a key range, optionally a key prefix) goes to every overlapping shard in
 parallel, at most `MaxParallel` at a time. With pushdown, each node scans its
-own data inside the engine (`uringkv_aggregate`) and returns a ~20-byte
+own data inside the engine (`shardline_aggregate`) and returns a ~20-byte
 partial. Without it, every row travels to the coordinator. Each result
 reports `bytes_moved`:
 
@@ -68,12 +68,12 @@ coordinator (optional `-`, digits only, overflow-checked).
 
 ```bash
 docker compose up --build -d                    # meta, 3 nodes, coordinator
-docker compose exec coord uringkv-cli load 20000
-docker compose exec coord uringkv-cli query sum
-docker compose exec coord uringkv-cli query sum -no-pushdown
-docker compose exec coord uringkv-cli query count -prefix z
-id=$(docker compose exec -T coord uringkv-cli submit max -start h -end p)
-docker compose exec coord uringkv-cli status "$id"
+docker compose exec coord shardline-cli load 20000
+docker compose exec coord shardline-cli query sum
+docker compose exec coord shardline-cli query sum -no-pushdown
+docker compose exec coord shardline-cli query count -prefix z
+id=$(docker compose exec -T coord shardline-cli submit max -start h -end p)
+docker compose exec coord shardline-cli status "$id"
 docker compose stop node2                       # its shards now fail, naming the shard
 docker compose down -v
 ```
