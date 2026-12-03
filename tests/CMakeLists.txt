@@ -2,6 +2,9 @@ include(FetchContent)
 FetchContent_Declare(
   googletest
   URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz
+  # fail instead of stalling forever on a slow network
+  TIMEOUT 120
+  INACTIVITY_TIMEOUT 30
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
