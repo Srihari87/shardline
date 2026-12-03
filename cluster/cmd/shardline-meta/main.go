@@ -1,6 +1,6 @@
-// uringkv-meta serves the shard map.
+// shardline-meta serves the shard map.
 //
-//	uringkv-meta -listen :7000 -nodes node1:7001,node2:7001,node3:7001 -splits g,n,t
+//	shardline-meta -listen :7000 -nodes node1:7001,node2:7001,node3:7001 -splits g,n,t
 package main
 
 import (
@@ -9,9 +9,9 @@ import (
 	"net"
 	"strings"
 
-	"github.com/Srihari87/uringkv/cluster/kvpb"
-	"github.com/Srihari87/uringkv/cluster/meta"
-	"github.com/Srihari87/uringkv/cluster/shardmap"
+	"github.com/Srihari87/shardline/cluster/kvpb"
+	"github.com/Srihari87/shardline/cluster/meta"
+	"github.com/Srihari87/shardline/cluster/shardmap"
 	"google.golang.org/grpc"
 )
 

@@ -1,6 +1,6 @@
-// uringkv-coord is the client-facing coordinator.
+// shardline-coord is the client-facing coordinator.
 //
-//	uringkv-coord -listen :7100 -meta meta:7000
+//	shardline-coord -listen :7100 -meta meta:7000
 package main
 
 import (
@@ -12,8 +12,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/Srihari87/uringkv/cluster/coordinator"
-	"github.com/Srihari87/uringkv/cluster/kvpb"
+	"github.com/Srihari87/shardline/cluster/coordinator"
+	"github.com/Srihari87/shardline/cluster/kvpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )

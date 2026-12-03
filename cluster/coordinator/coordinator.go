@@ -15,9 +15,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Srihari87/uringkv/cluster/kvpb"
-	"github.com/Srihari87/uringkv/cluster/node"
-	"github.com/Srihari87/uringkv/cluster/shardmap"
+	"github.com/Srihari87/shardline/cluster/kvpb"
+	"github.com/Srihari87/shardline/cluster/node"
+	"github.com/Srihari87/shardline/cluster/shardmap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"

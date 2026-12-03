@@ -3,9 +3,9 @@
 #include <random>
 #include <vector>
 
-#include "uringkv/exchange.h"
+#include "shardline/exchange.h"
 
-namespace uringkv::exchange {
+namespace shardline::exchange {
 
 // Deterministic synthetic order flow for tests, the crash tool and the
 // benchmark: the same seed always gives the same commands. Roughly 70% limit
@@ -48,4 +48,4 @@ class OrderGen {
   std::vector<OrderId> recent_;
 };
 
-}  // namespace uringkv::exchange
+}  // namespace shardline::exchange

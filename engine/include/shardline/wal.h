@@ -7,10 +7,10 @@
 #include <string_view>
 #include <vector>
 
-#include "uringkv/io_backend.h"
-#include "uringkv/status.h"
+#include "shardline/io_backend.h"
+#include "shardline/status.h"
 
-namespace uringkv {
+namespace shardline {
 
 // kBatch: the value holds several puts/deletes (see DB::Write(WriteBatch)),
 // so one checksum covers all of them and a crash keeps all or none.
@@ -68,4 +68,4 @@ class Wal {
   bool replayed_ = false;
 };
 
-}  // namespace uringkv
+}  // namespace shardline

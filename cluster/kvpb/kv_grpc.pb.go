@@ -19,8 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Meta_GetShardMap_FullMethodName = "/uringkv.Meta/GetShardMap"
-	Meta_SetShardMap_FullMethodName = "/uringkv.Meta/SetShardMap"
+	Meta_GetShardMap_FullMethodName = "/shardline.Meta/GetShardMap"
+	Meta_SetShardMap_FullMethodName = "/shardline.Meta/SetShardMap"
 )
 
 // MetaClient is the client API for Meta service.
@@ -144,7 +144,7 @@ func _Meta_SetShardMap_Handler(srv interface{}, ctx context.Context, dec func(in
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var Meta_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "uringkv.Meta",
+	ServiceName: "shardline.Meta",
 	HandlerType: (*MetaServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -161,11 +161,11 @@ var Meta_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	Node_Get_FullMethodName       = "/uringkv.Node/Get"
-	Node_Put_FullMethodName       = "/uringkv.Node/Put"
-	Node_Delete_FullMethodName    = "/uringkv.Node/Delete"
-	Node_Scan_FullMethodName      = "/uringkv.Node/Scan"
-	Node_Aggregate_FullMethodName = "/uringkv.Node/Aggregate"
+	Node_Get_FullMethodName       = "/shardline.Node/Get"
+	Node_Put_FullMethodName       = "/shardline.Node/Put"
+	Node_Delete_FullMethodName    = "/shardline.Node/Delete"
+	Node_Scan_FullMethodName      = "/shardline.Node/Scan"
+	Node_Aggregate_FullMethodName = "/shardline.Node/Aggregate"
 )
 
 // NodeClient is the client API for Node service.
@@ -388,7 +388,7 @@ func _Node_Aggregate_Handler(srv interface{}, ctx context.Context, dec func(inte
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var Node_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "uringkv.Node",
+	ServiceName: "shardline.Node",
 	HandlerType: (*NodeServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -417,14 +417,14 @@ var Node_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	Coordinator_Get_FullMethodName    = "/uringkv.Coordinator/Get"
-	Coordinator_Put_FullMethodName    = "/uringkv.Coordinator/Put"
-	Coordinator_Delete_FullMethodName = "/uringkv.Coordinator/Delete"
-	Coordinator_Scan_FullMethodName   = "/uringkv.Coordinator/Scan"
-	Coordinator_Run_FullMethodName    = "/uringkv.Coordinator/Run"
-	Coordinator_Submit_FullMethodName = "/uringkv.Coordinator/Submit"
-	Coordinator_Status_FullMethodName = "/uringkv.Coordinator/Status"
-	Coordinator_Cancel_FullMethodName = "/uringkv.Coordinator/Cancel"
+	Coordinator_Get_FullMethodName    = "/shardline.Coordinator/Get"
+	Coordinator_Put_FullMethodName    = "/shardline.Coordinator/Put"
+	Coordinator_Delete_FullMethodName = "/shardline.Coordinator/Delete"
+	Coordinator_Scan_FullMethodName   = "/shardline.Coordinator/Scan"
+	Coordinator_Run_FullMethodName    = "/shardline.Coordinator/Run"
+	Coordinator_Submit_FullMethodName = "/shardline.Coordinator/Submit"
+	Coordinator_Status_FullMethodName = "/shardline.Coordinator/Status"
+	Coordinator_Cancel_FullMethodName = "/shardline.Coordinator/Cancel"
 )
 
 // CoordinatorClient is the client API for Coordinator service.
@@ -748,7 +748,7 @@ func _Coordinator_Cancel_Handler(srv interface{}, ctx context.Context, dec func(
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var Coordinator_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "uringkv.Coordinator",
+	ServiceName: "shardline.Coordinator",
 	HandlerType: (*CoordinatorServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{

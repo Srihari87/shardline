@@ -1,4 +1,4 @@
-#include "uringkv/wal.h"
+#include "shardline/wal.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -8,9 +8,9 @@
 #include <cstring>
 
 #include "coding.h"
-#include "uringkv/crc32.h"
+#include "shardline/crc32.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 constexpr size_t kHeaderSize = 8;        // crc32 + len
@@ -130,4 +130,4 @@ Status Wal::Append(const std::vector<WalRecord>& records, bool sync) {
   return sync ? io_->sync(fd_) : Status::OK();
 }
 
-}  // namespace uringkv
+}  // namespace shardline

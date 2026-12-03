@@ -3,7 +3,7 @@
 # coordinator, then compare query results with the values the load implies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cli() { docker compose exec -T coord uringkv-cli "$@"; }
+cli() { docker compose exec -T coord shardline-cli "$@"; }
 
 for _ in $(seq 1 30); do  # wait until every node has its shards
   cli put probe 1 >/dev/null 2>&1 && break

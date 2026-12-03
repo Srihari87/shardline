@@ -3,7 +3,7 @@
 Comparison only. Release build, GCC 13, Docker Desktop Linux VM (arm64) on an
 Apple M4 laptop, 100-byte values, block cache off (`--cache-mb 0`) so reads go
 to the backend. Single runs. Commands: `bench/matrix.sh build-linux-rel 30000`,
-`uringkv_bench --ops 200000 --cache-mb 0`, `exchange_bench --orders 100000`.
+`shardline_bench --ops 200000 --cache-mb 0`, `exchange_bench --orders 100000`.
 
 ## Group commit (fsync on every write)
 

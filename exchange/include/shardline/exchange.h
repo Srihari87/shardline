@@ -5,8 +5,8 @@
 #include <string>
 #include <vector>
 
-#include "uringkv/db.h"
-#include "uringkv/status.h"
+#include "shardline/db.h"
+#include "shardline/status.h"
 
 // A durable, single-symbol limit-order exchange built on the storage engine.
 //
@@ -23,7 +23,7 @@
 // the fills it regenerates must equal the stored fills byte for byte.
 //
 // See exchange/README.md.
-namespace uringkv::exchange {
+namespace shardline::exchange {
 
 enum class Side : uint8_t { kBuy = 0, kSell = 1 };
 using Price = int32_t;  // integer ticks
@@ -139,4 +139,4 @@ class Exchange {
   bool halted_ = false;
 };
 
-}  // namespace uringkv::exchange
+}  // namespace shardline::exchange

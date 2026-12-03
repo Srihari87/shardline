@@ -1,4 +1,4 @@
-#include "uringkv/sstable.h"
+#include "shardline/sstable.h"
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
@@ -13,7 +13,7 @@
 
 #include "test_util.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 // Wraps a backend and counts read calls, to check that a point lookup reads
@@ -332,4 +332,4 @@ INSTANTIATE_TEST_SUITE_P(Backends, SstTest, ::testing::ValuesIn(test::AvailableB
                          [](const auto& info) { return info.param; });
 
 }  // namespace
-}  // namespace uringkv
+}  // namespace shardline

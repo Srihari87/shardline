@@ -1,4 +1,4 @@
-#include "uringkv/wal.h"
+#include "shardline/wal.h"
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
@@ -8,7 +8,7 @@
 
 #include "test_util.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 class WalTest : public ::testing::TestWithParam<std::string> {
@@ -127,4 +127,4 @@ INSTANTIATE_TEST_SUITE_P(Backends, WalTest, ::testing::ValuesIn(test::AvailableB
                          [](const auto& info) { return info.param; });
 
 }  // namespace
-}  // namespace uringkv
+}  // namespace shardline

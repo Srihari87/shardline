@@ -8,7 +8,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace uringkv {
+namespace shardline {
 
 // LRU cache of checksum-verified SSTable data blocks, shared by every table
 // of a DB. Keyed by (table id, block offset); bounded by total block bytes.
@@ -97,4 +97,4 @@ class BlockCache {
   std::atomic<uint64_t> hits_{0}, misses_{0};
 };
 
-}  // namespace uringkv
+}  // namespace shardline

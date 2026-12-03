@@ -13,7 +13,7 @@ rely on it.
 ```bash
 xcode-select --install        # compiler
 brew install cmake            # build system (Homebrew is free)
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DURINGKV_SANITIZE=ON
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSHARDLINE_SANITIZE=ON
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
@@ -86,7 +86,7 @@ Tips:
 
 | CMake option | Default | Meaning |
 |---|---|---|
-| `URINGKV_IO_URING` | ON | Build the io_uring backend when on Linux with liburing |
-| `URINGKV_SANITIZE` | OFF | AddressSanitizer + UndefinedBehaviorSanitizer |
-| `URINGKV_TSAN` | OFF | ThreadSanitizer (data races); can't be combined with `URINGKV_SANITIZE` |
-| `URINGKV_BUILD_TESTS` | ON | Unit tests (downloads GoogleTest on first configure) |
+| `SHARDLINE_IO_URING` | ON | Build the io_uring backend when on Linux with liburing |
+| `SHARDLINE_SANITIZE` | OFF | AddressSanitizer + UndefinedBehaviorSanitizer |
+| `SHARDLINE_TSAN` | OFF | ThreadSanitizer (data races); can't be combined with `SHARDLINE_SANITIZE` |
+| `SHARDLINE_BUILD_TESTS` | ON | Unit tests (downloads GoogleTest on first configure) |

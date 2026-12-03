@@ -13,8 +13,8 @@ Comparison only; not a benchmark to quote as absolute performance.
 ## Command
 
 ```bash
-build-linux-rel/bench/uringkv_bench --backend pread    --ops 100000 --value-size 100 --sync 0
-build-linux-rel/bench/uringkv_bench --backend io_uring --ops 100000 --value-size 100 --sync 0
+build-linux-rel/bench/shardline_bench --backend pread    --ops 100000 --value-size 100 --sync 0
+build-linux-rel/bench/shardline_bench --backend io_uring --ops 100000 --value-size 100 --sync 0
 ```
 
 ## Results (single run each)

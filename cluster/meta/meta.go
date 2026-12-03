@@ -5,8 +5,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/Srihari87/uringkv/cluster/kvpb"
-	"github.com/Srihari87/uringkv/cluster/shardmap"
+	"github.com/Srihari87/shardline/cluster/kvpb"
+	"github.com/Srihari87/shardline/cluster/shardmap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

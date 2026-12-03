@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/Srihari87/uringkv/cluster/kvpb"
+	"github.com/Srihari87/shardline/cluster/kvpb"
 )
 
 func testMap(t *testing.T) *kvpb.ShardMap {

@@ -14,11 +14,11 @@
 #include <cstdlib>
 #include <string>
 
-#include "uringkv/exchange.h"
-#include "uringkv/order_gen.h"
+#include "shardline/exchange.h"
+#include "shardline/order_gen.h"
 
-using namespace uringkv;
-using namespace uringkv::exchange;
+using namespace shardline;
+using namespace shardline::exchange;
 
 namespace {
 

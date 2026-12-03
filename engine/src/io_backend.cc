@@ -1,12 +1,12 @@
-#include "uringkv/io_backend.h"
+#include "shardline/io_backend.h"
 
 #include <map>
 #include <mutex>
 #include <string>
 
-namespace uringkv {
+namespace shardline {
 
-#ifndef URINGKV_HAVE_IO_URING
+#ifndef SHARDLINE_HAVE_IO_URING
 std::unique_ptr<IoBackend> make_io_uring_backend(const UringOptions&) { return nullptr; }
 #endif
 
@@ -46,4 +46,4 @@ bool backend_available(std::string_view name) {
 
 bool io_uring_available() { return backend_available("io_uring"); }
 
-}  // namespace uringkv
+}  // namespace shardline

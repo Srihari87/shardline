@@ -20,9 +20,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "uringkv/io_backend.h"
+#include "shardline/io_backend.h"
 
-namespace uringkv {
+namespace shardline {
 namespace {
 
 constexpr unsigned kFixedSlots = 4096;
@@ -223,4 +223,4 @@ std::unique_ptr<IoBackend> make_io_uring_backend(const UringOptions& options) {
   return backend;
 }
 
-}  // namespace uringkv
+}  // namespace shardline

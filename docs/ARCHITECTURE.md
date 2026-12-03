@@ -1,6 +1,6 @@
 # Architecture
 
-uringkv is built in layers. Each layer works and is measured on its own
+shardline is built in layers. Each layer works and is measured on its own
 before the next one is added.
 
 | Layer | Responsibility | Where | Language |
@@ -11,7 +11,7 @@ before the next one is added.
 | L4 | Coordinator: routing, scatter-gather, pushdown, jobs | `cluster/coordinator` | Go |
 | App | Durable matching engine on L1 | `exchange/` | C++20 |
 
-The Go layer calls the engine through a small C API (`engine/include/uringkv/c.h`)
+The Go layer calls the engine through a small C API (`engine/include/shardline/c.h`)
 and cgo. This document covers L1 in detail; L3/L4 are in
 [cluster/README.md](../cluster/README.md).
 
@@ -161,7 +161,7 @@ skipped and tombstones hidden.
   (~1% false positives); the bit array, then k as a byte. An empty filter
   means "maybe" for every key.
 - **Index**: one `klen u32 | last key | offset u64 | size u32` per block.
-- **Footer**: magic `URKVSST1`, version 2, index offset and size, filter
+- **Footer**: magic `SHRDLSST`, version 2, index offset and size, filter
   offset and size, entry count, block count, CRC-32 of the 48 bytes before it.
 
 Every block (data, filter, index) is followed by its CRC-32. Before using any
@@ -225,7 +225,7 @@ moments, including during flushes and compactions.
 One mutex guards the memtables, table list and WAL pointer; it is never held
 during WAL writes (group commit), table reads, flush or compaction I/O. One
 background thread does flushes and compactions. Tests run under ASan/UBSan
-and ThreadSanitizer (`-DURINGKV_TSAN=ON`, also in CI).
+and ThreadSanitizer (`-DSHARDLINE_TSAN=ON`, also in CI).
 
 ### Error handling
 

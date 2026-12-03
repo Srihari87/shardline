@@ -1,6 +1,6 @@
 # Durable exchange
 
-A single-symbol limit-order exchange built on the uringkv engine. It
+A single-symbol limit-order exchange built on the shardline engine. It
 answers one question real exchanges care about: **after a crash, is the
 order book exactly what it was, and was every acknowledged order kept?**
 
@@ -31,8 +31,8 @@ order ──▶ Matcher.Apply          validate, match in memory (price-time pri
 
 | File | Contents |
 |---|---|
-| `include/uringkv/exchange.h` | `Matcher`, `Exchange`, `Order`, `Command`, `Fill`, `Ack` |
-| `include/uringkv/order_gen.h` | Deterministic synthetic order flow (limits, markets, cancels) |
+| `include/shardline/exchange.h` | `Matcher`, `Exchange`, `Order`, `Command`, `Fill`, `Ack` |
+| `include/shardline/order_gen.h` | Deterministic synthetic order flow (limits, markets, cancels) |
 | `src/exchange.cc` | Matching wrapper, encoding, journaling, recovery |
 | `third_party/t2t/` | tick2trade's order book, vendored unmodified |
 | `tools/exchange_crashtool.cc` | Crash-test driver |
