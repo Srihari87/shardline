@@ -19,8 +19,31 @@ Each round:
 It fails on the first lost write. It tests **process crashes**. Power-loss
 testing (cutting a VM's disk) is on the roadmap.
 
-## Planned (phases 4–5)
+Writes run with a 1 MiB memtable, so rounds also kill the process during
+background flushes and compactions.
 
-- Kill and restart cluster nodes at random
+## `exchange_crash_test.sh` (works today)
+
+```bash
+chaos/exchange_crash_test.sh [ROUNDS] [BACKEND] [BUILD_DIR]
+```
+
+Kills the exchange mid-trading. After each round the recovered book, the
+whole fill history and the queue order at every price (checked by sweeping
+both books with market orders) must equal a reference matcher that never
+crashed, and no acknowledged order may be missing.
+
+## Cluster faults (phase 4, in the Go tests)
+
+`cluster/clustertest` injects faults per node: down (every call fails),
+transient failures, and slow calls. It checks retries, jobs that fail with the
+shard named, cancellation, and recovery from a stale shard map. With Docker
+Compose, `docker compose stop node2` shows the same behavior on real
+containers.
+
+## Planned (phase 5, with replication)
+
+- Kill and restart nodes at random while clients write
 - Network partitions and packet delay (`tc netem`, iptables)
 - Slow or failing disks (device-mapper `dm-delay` / `dm-flakey`)
+- Power-loss testing in a VM (cut the virtual disk, then recover)

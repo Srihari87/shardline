@@ -17,7 +17,7 @@
 namespace uringkv {
 
 // SSTable: an immutable, sorted file of key-value entries. The memtable is
-// flushed to one of these when it fills up (phase 1 step 2+).
+// flushed to one of these when it fills up, and compaction merges them.
 //
 // File layout (integers little-endian; see docs/ARCHITECTURE.md):
 //
