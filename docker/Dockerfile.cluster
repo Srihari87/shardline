@@ -1,0 +1,18 @@
+# Builds the C++ engine and the Go cluster binaries; runs them on a slim image.
+#   docker compose up --build
+FROM ubuntu:24.04 AS build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake ninja-build liburing-dev golang-go ca-certificates git \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+RUN cluster/build-engine.sh > /tmp/cgo.env \
+ && . /tmp/cgo.env \
+ && cd cluster && CGO_ENABLED=1 go build -trimpath -o /out/ ./cmd/...
+
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends liburing2 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --home /data uringkv && mkdir -p /data && chown uringkv /data
+COPY --from=build /out/ /usr/local/bin/
+USER uringkv

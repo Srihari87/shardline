@@ -21,6 +21,10 @@ class DBTest : public ::testing::TestWithParam<std::string> {
     opts.dir = dir_.path();
     opts.backend = GetParam();
     opts.memtable_bytes = memtable_bytes;
+    // Logic tests: data reaches the OS on every write, which is all a clean
+    // reopen needs. Durability under crashes is tested with fsync on by the
+    // crash tests and the group commit test.
+    opts.sync = false;
     std::unique_ptr<DB> db;
     const Status s = DB::Open(opts, &db);
     EXPECT_TRUE(s.ok()) << s.ToString();
@@ -108,7 +112,9 @@ TEST_P(DBTest, DataLargerThanTheMemtable) {
   {
     auto db = OpenDB(/*memtable_bytes=*/16 * 1024);
     for (int i = 0; i < kKeys; ++i) ASSERT_TRUE(db->Put("key" + std::to_string(i), value).ok());
-    EXPECT_GT(db->sstable_count(), 10u);              // many flushes happened
+    EXPECT_GT(db->stats().flushes, 10u);              // many flushes happened
+    ASSERT_TRUE(db->WaitForBackgroundWork().ok());
+    EXPECT_LT(db->sstable_count(), 10u);              // and compaction merged them
     EXPECT_LT(db->memtable_entries(), 200u);          // memory stays bounded
     EXPECT_LT(db->wal_bytes(), 32u * 1024);           // and so does the log
     for (int i = 0; i < kKeys; ++i) ASSERT_EQ(Get(db.get(), "key" + std::to_string(i)), value) << i;
@@ -288,7 +294,7 @@ TEST_P(DBTest, ScanBoundsAndEarlyStop) {
     std::snprintf(k, sizeof(k), "k%04d", i);
     ASSERT_TRUE(db->Put(k, std::to_string(i)).ok());
   }
-  ASSERT_GT(db->sstable_count(), 5u);
+  ASSERT_GT(db->stats().flushes, 5u);
 
   KV got = ScanAll(db.get(), "k0100", "k0110");  // end is exclusive
   ASSERT_EQ(got.size(), 10u);
@@ -313,6 +319,7 @@ TEST_P(DBTest, ScanMatchesAModelUnderRandomOperations) {
   std::mt19937 rng(42);
   std::map<std::string, std::string> model;
   auto db = OpenDB(/*memtable_bytes=*/2 * 1024);
+  uint64_t flushes = 0;
   auto check = [&] {
     KV want(model.begin(), model.end());
     ASSERT_EQ(ScanAll(db.get()), want);
@@ -336,11 +343,12 @@ TEST_P(DBTest, ScanMatchesAModelUnderRandomOperations) {
       if (rng() % 97 == 0) ASSERT_TRUE(db->Flush().ok());
     }
     check();
+    flushes += db->stats().flushes;
     db.reset();
     db = OpenDB(2 * 1024);
     check();
   }
-  EXPECT_GT(db->sstable_count(), 10u);
+  EXPECT_GT(flushes, 10u);
 }
 
 // ── concurrency ─────────────────────────────────────────────────────────────
@@ -367,7 +375,7 @@ TEST_P(DBTest, ConcurrentWritersAllLand) {
 TEST_P(DBTest, ConcurrentWritersWithFlushes) {
   auto db = OpenDB(/*memtable_bytes=*/8 * 1024);
   ConcurrentWrites(db.get(), 4, 500);
-  EXPECT_GT(db->sstable_count(), 5u);
+  EXPECT_GT(db->stats().flushes, 5u);
   EXPECT_EQ(Live(db.get()), 2000u);
   EXPECT_EQ(Get(db.get(), "t3-499"), "t3-499");
 }
@@ -382,7 +390,7 @@ TEST(DBOpen, UnknownBackendIsNotSupported) {
   EXPECT_EQ(s.code(), Status::Code::kNotSupported);
 }
 
-INSTANTIATE_TEST_SUITE_P(Backends, DBTest, ::testing::ValuesIn(test::AvailableBackends()),
+INSTANTIATE_TEST_SUITE_P(Backends, DBTest, ::testing::ValuesIn(test::CoreBackends()),
                          [](const auto& info) { return info.param; });
 
 }  // namespace

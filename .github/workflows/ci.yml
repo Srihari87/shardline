@@ -2,8 +2,7 @@ name: CI
 
 on:
   # PRs, plus main after a merge. Not every branch push: with stacked PRs that
-  # queued two macOS jobs per push, and GitHub's macOS runners are scarce
-  # (jobs sat in the queue for 15 minutes without ever starting).
+  # started two runs per push.
   push:
     branches: [main]
   pull_request:
@@ -14,9 +13,13 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Least privilege: the jobs only read the repository.
+permissions:
+  contents: read
+
 jobs:
   linux:
-    # GitHub's Ubuntu runners are full VMs with a recent kernel, so io_uring works.
+    # Full VMs with a recent kernel: io_uring, SQPOLL and registered files work.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -25,15 +28,33 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build liburing-dev
-      - name: Sanitizer build
+      - name: Sanitizer build (ASan + UBSan)
         timeout-minutes: 10
         run: scripts/check.sh build-linux build
-      - name: Unit tests (both backends)
-        timeout-minutes: 8
+      - name: Unit tests (every backend)
+        timeout-minutes: 12
         run: scripts/check.sh build-linux unit
-      - name: Crash tests and benchmark smoke (both backends)
-        timeout-minutes: 10
+      - name: Crash tests and benchmark smoke (every backend)
+        timeout-minutes: 12
         run: scripts/check.sh build-linux chaos
+
+  linux-tsan:
+    # Background flush/compaction and group commit: check for data races.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build liburing-dev
+      - name: ThreadSanitizer build
+        run: |
+          cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DURINGKV_TSAN=ON
+          cmake --build build-tsan
+      - name: Unit tests under TSan
+        timeout-minutes: 15
+        env:
+          TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1
+        run: ctest --test-dir build-tsan --output-on-failure --timeout 600
 
   macos:
     # The pread backend and all engine logic must also work on macOS.
@@ -52,3 +73,46 @@ jobs:
       - name: Crash tests and benchmark smoke (pread)
         timeout-minutes: 10
         run: scripts/check.sh build chaos
+
+  cluster:
+    # Go layer (shard map, nodes, coordinator) against the real engine.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache-dependency-path: cluster/go.sum
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build liburing-dev
+      - name: Build the engine for cgo
+        run: cluster/build-engine.sh | sed 's/^export //; s/"//g' >> "$GITHUB_ENV"
+      - name: gofmt and vet
+        working-directory: cluster
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+      - name: Tests with the race detector
+        working-directory: cluster
+        run: go test -race -count=1 ./...
+      - name: Fuzz the shard router
+        working-directory: cluster
+        run: go test ./shardmap -run='^$' -fuzz=FuzzLookupCoversEveryKeyOnce -fuzztime=30s
+
+  compose:
+    # The real 3-node cluster in containers, end to end.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the cluster
+        run: docker compose up --build -d
+      - name: Load data and check query results
+        run: scripts/cluster-smoke.sh
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 50
+      - name: Stop
+        if: always()
+        run: docker compose down -v

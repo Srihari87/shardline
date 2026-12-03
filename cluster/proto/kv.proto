@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package uringkv;
+
+option go_package = "github.com/Srihari87/uringkv/cluster/kvpb";
+
+// ── shard map (metadata service) ────────────────────────────────────────────
+
+// A shard owns keys in [start, end); an empty end means "to the last key".
+message Shard {
+  uint32 id = 1;
+  bytes start = 2;
+  bytes end = 3;
+  string node = 4;  // address of the node serving it
+}
+
+message ShardMap {
+  uint64 version = 1;
+  repeated Shard shards = 2;  // sorted by start, covering the whole key space
+}
+
+message GetShardMapRequest {}
+message SetShardMapRequest { ShardMap map = 1; }
+message SetShardMapResponse { uint64 version = 1; }
+
+service Meta {
+  rpc GetShardMap(GetShardMapRequest) returns (ShardMap);
+  // Replaces the map; the version must be exactly current + 1.
+  rpc SetShardMap(SetShardMapRequest) returns (SetShardMapResponse);
+}
+
+// ── node: serves shards, each backed by its own engine directory ────────────
+
+message KeyRequest {
+  uint32 shard = 1;
+  bytes key = 2;
+  uint64 map_version = 3;  // the sender's map version, for wrong-shard errors
+}
+message PutRequest {
+  uint32 shard = 1;
+  bytes key = 2;
+  bytes value = 3;
+  uint64 map_version = 4;
+}
+message GetResponse {
+  bool found = 1;
+  bytes value = 2;
+}
+message Empty {}
+
+message KV {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+message ScanRequest {
+  uint32 shard = 1;
+  bytes start = 2;
+  bytes end = 3;      // empty = shard end
+  uint32 limit = 4;   // capped by the server
+  uint64 map_version = 5;
+}
+message ScanResponse {
+  repeated KV pairs = 1;
+  bytes resume = 2;  // non-empty: call again with start = resume
+}
+
+enum AggOp {
+  COUNT = 0;
+  SUM = 1;
+  MIN = 2;
+  MAX = 3;
+}
+
+// Values are parsed as base-10 int64 for SUM/MIN/MAX; others are skipped.
+message AggregateRequest {
+  uint32 shard = 1;
+  bytes start = 2;
+  bytes end = 3;
+  bytes prefix = 4;  // only keys with this prefix
+  uint64 map_version = 5;
+}
+message Partial {
+  uint64 count = 1;    // matching keys
+  uint64 numeric = 2;  // of which had numeric values
+  uint64 skipped = 3;
+  sint64 sum = 4;
+  sint64 min = 5;
+  sint64 max = 6;
+  uint64 bytes_scanned = 7;
+}
+
+service Node {
+  rpc Get(KeyRequest) returns (GetResponse);
+  rpc Put(PutRequest) returns (Empty);
+  rpc Delete(KeyRequest) returns (Empty);
+  rpc Scan(ScanRequest) returns (ScanResponse);
+  // Pushdown: the aggregate runs next to the data; only a Partial travels.
+  rpc Aggregate(AggregateRequest) returns (Partial);
+}
+
+// ── coordinator: the client-facing API ─────────────────────────────────────
+
+message ClientKey { bytes key = 1; }
+message ClientPut {
+  bytes key = 1;
+  bytes value = 2;
+}
+message ClientScan {
+  bytes start = 1;
+  bytes end = 2;
+  uint32 limit = 3;
+}
+message ClientScanResponse { repeated KV pairs = 1; }
+
+message Query {
+  bytes start = 1;
+  bytes end = 2;
+  bytes prefix = 3;
+  AggOp op = 4;
+  bool pushdown = 5;  // false: fetch every row and aggregate here (for comparison)
+}
+message QueryResult {
+  AggOp op = 1;
+  sint64 value = 2;       // count, sum, min or max
+  bool has_value = 3;     // false for MIN/MAX with no numeric values
+  uint64 count = 4;
+  uint64 bytes_moved = 5;  // payload bytes the shards sent to the coordinator
+  uint32 shards = 6;
+  uint32 retries = 7;
+}
+
+message JobId { string id = 1; }
+enum JobState {
+  RUNNING = 0;
+  DONE = 1;
+  FAILED = 2;
+  CANCELLED = 3;
+}
+message JobStatus {
+  string id = 1;
+  JobState state = 2;
+  uint32 shards_done = 3;
+  uint32 shards_total = 4;
+  QueryResult result = 5;  // set when DONE
+  string error = 6;        // set when FAILED
+}
+
+service Coordinator {
+  rpc Get(ClientKey) returns (GetResponse);
+  rpc Put(ClientPut) returns (Empty);
+  rpc Delete(ClientKey) returns (Empty);
+  rpc Scan(ClientScan) returns (ClientScanResponse);
+  // Synchronous scatter-gather.
+  rpc Run(Query) returns (QueryResult);
+  // Long-running queries as jobs.
+  rpc Submit(Query) returns (JobId);
+  rpc Status(JobId) returns (JobStatus);
+  rpc Cancel(JobId) returns (JobStatus);
+}

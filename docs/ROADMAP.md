@@ -23,53 +23,65 @@ Goal: a correct, crash-safe engine with a pluggable I/O layer.
 - [x] WAL rotation: a new log per memtable; every older log deleted after a flush
       (done together with the flush: a flush without it isn't crash-correct)
 - [x] Atomic `WriteBatch` (one WAL record, one checksum)
-- [ ] Manifest file listing live SSTables (atomic rename for updates), needed
-      once compaction replaces several tables at once
+- [x] Manifest file listing live SSTables (atomic rename for updates); done
+      in phase 3, together with compaction
 - [x] Iterator / range scan: `SstReader::Iterator` + heap merge of memtable and
       SSTables in `DB::Scan`, newest version wins, tombstones hidden
 
 Done when: data larger than memory is stored and read back correctly, and
 the crash test passes with flushes happening.
 
-## Phase 2: make io_uring pay off
+## Phase 2: make io_uring pay off ✅
 
 Goal: show *when* and *why* io_uring beats blocking I/O, with numbers.
 
-- [ ] Group commit: concurrent writers share one WAL write + one fsync
-- [ ] `O_DIRECT` for SSTable reads with an LRU block cache
-- [ ] Registered buffers and files (`io_uring_register_buffers/files`)
-- [ ] Batched multi-get: submit all needed block reads at once
-- [ ] Optional SQPOLL mode
-- [ ] Benchmark matrix: backend × threads × sync × value size
+- [x] Group commit: concurrent writers share one WAL write + one fsync
+      (leader/follower queue; each batch stays its own checksummed record)
+- [x] Batched multi-get: `DB::MultiGet` reads every needed block of a table
+      with one `read_batch` (one io_uring submission)
+- [x] LRU block cache of checksum-verified blocks, shared by all tables
+- [x] Registered files (`io_uring_register_files`), with `IoBackend::forget`
+      (pure virtual) so a reused fd number can never reach an old file
+- [x] SQPOLL mode (`io_uring_sqpoll` backend)
+- [x] Benchmark: `--threads`, multiget phase, `bench/matrix.sh`
+      (backend × threads × sync)
+- [ ] `O_DIRECT` with registered buffers: deferred. Blocks start at unaligned
+      offsets, so direct reads need an aligned-read layer first; the block
+      cache delivers the "don't re-read hot blocks" half of the benefit now.
 
-Measure: throughput and p99 for `pread` vs thread-pool `pread` vs
-`io_uring` (plain, registered, SQPOLL); fsyncs per write with group commit.
+## Phase 3: LSM maintenance ✅
 
-## Phase 3: LSM maintenance
+- [x] Bloom filter per SSTable (10 bits/key, ~1% false positives), format v2
+- [x] MANIFEST: live tables in order + oldest needed WAL, replaced atomically
+- [x] Background flush: immutable memtable + new WAL; writers no longer wait
+      for the SSTable write (they stall only if the previous flush is still
+      running)
+- [x] Size-tiered compaction in the background thread; overwritten values
+      dropped, tombstones dropped when the oldest table takes part
+- [x] Snapshot reads: multi-version memtable (sequence numbers), reads do I/O
+      without the lock, scans see a consistent snapshot and may call the DB
+- [x] `DB::CompactAll`, write stalls and amplification counters in `DBStats`
+- [x] ThreadSanitizer build (`-DURINGKV_TSAN=ON`), run in CI
+- [ ] Table cache (cap open files): compaction already keeps the table count
+      small (tests assert < 16 after 20k writes)
+- [ ] Leveled compaction and a RocksDB/YCSB comparison
 
-- [ ] Bloom filters per SSTable (bits per key configurable)
-- [ ] Leveled or tiered compaction in a background thread
-- [ ] Snapshots, so scans don't hold the lock that writers need
-- [ ] Table cache: keep at most N SSTables open (LRU), so the file-descriptor
-      count doesn't grow with the number of tables
-- [ ] Flush in a background thread (writers don't wait for the SSTable write)
-- [ ] Tombstone and overwrite garbage collection
-- [ ] Compare against RocksDB on YCSB workloads A–F
+## Phase 4: distributed processing (L3 + L4, no replication yet) ✅
 
-Measure: write amplification, read amplification, space amplification,
-throughput vs RocksDB.
+In Go, in [`cluster/`](../cluster/README.md), calling the C++ engine through
+a C API and cgo.
 
-## Phase 4: distributed processing (L3 + L4 without replication)
-
-- [ ] gRPC server around the engine (one process = one node)
-- [ ] Sharding by key range or hash; a small metadata service with the shard map
-- [ ] Coordinator: scatter-gather `Get`, range `Scan`, `Count`/`Sum` over a range
-- [ ] Pushdown: filter and aggregate on each shard, merge partial results
-- [ ] Long-running queries as jobs: job id, progress, cancel, per-shard retry
-- [ ] Multi-node cluster with Docker Compose
-
-Measure: throughput vs number of shards, query latency vs data size, bytes
-moved with and without pushdown.
+- [x] gRPC services: Meta (shard map), Node (shards), Coordinator (clients)
+- [x] Range sharding with a versioned map; nodes reject keys they don't own
+      ("wrong shard"), the coordinator refreshes its map and retries
+- [x] Coordinator: routing, ordered cross-shard scans with paging,
+      scatter-gather `COUNT/SUM/MIN/MAX` with prefix filters
+- [x] Pushdown vs ship-everything, with bytes moved reported per query
+- [x] Long-running queries as jobs: submit, progress, cancel, deadline,
+      per-shard retries with backoff, job limit (backpressure)
+- [x] Fault injection on nodes (down, transient failures, slow calls)
+- [x] Multi-node cluster with Docker Compose, smoke-tested in CI
+- [ ] Shard splitting and moving data between nodes (needs phase 5 snapshots)
 
 ## Phase 5: replication (L2)
 
@@ -98,7 +110,8 @@ A durable single-symbol limit-order exchange, `exchange/`.
 - [x] Crash test: book, fills and queue order equal a never-crashed reference
 - [x] Benchmark: matching alone vs journal vs journal + fsync
 - [ ] Book snapshots, so recovery replays only the journal after the last one
-- [ ] Group commit: batch many orders per fsync (with engine phase 2)
+- [ ] Pipelined acknowledgments, so one sequencer thread can use the
+      engine's group commit (many orders per fsync)
 - [ ] Multiple symbols (one book per symbol, shared journal)
 - [ ] Network front end (TCP/gRPC) and a market-data feed of book updates
 - [ ] Replicate the journal with Raft (phase 4) for a hot standby

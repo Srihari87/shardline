@@ -142,8 +142,10 @@ TEST_P(ExchangeTest, RecoveryRebuildsTheIdenticalBook) {
     }
   };
 
+  uint64_t flushes = 0;
   for (int round = 0; round < 4; ++round) {
     step(3000);
+    flushes += ex->db()->stats().flushes;
     ex.reset();
     ex = OpenEx(32 * 1024);
     ASSERT_EQ(ex->last_seq(), ref_seq);
@@ -152,7 +154,7 @@ TEST_P(ExchangeTest, RecoveryRebuildsTheIdenticalBook) {
     ASSERT_TRUE(ex->Fills(0, UINT64_MAX, &stored).ok());
     ASSERT_EQ(stored, ref_fills);
   }
-  EXPECT_GT(ex->db()->sstable_count(), 3u);
+  EXPECT_GT(flushes, 3u);
   EXPECT_GT(ref_fills.size(), 1000u);
   EXPECT_GT(reference.resting_orders(), 10u);
 }
@@ -192,7 +194,7 @@ TEST(MatcherTest, CloneIsIndependentAndSweepsInTheSameOrder) {
   EXPECT_EQ(m.best_ask(), kMaxPrice);  // asks swept
 }
 
-INSTANTIATE_TEST_SUITE_P(Backends, ExchangeTest, ::testing::ValuesIn(test::AvailableBackends()),
+INSTANTIATE_TEST_SUITE_P(Backends, ExchangeTest, ::testing::ValuesIn(test::CoreBackends()),
                          [](const auto& info) { return info.param; });
 
 }  // namespace

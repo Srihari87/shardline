@@ -12,9 +12,18 @@ endif()
 
 option(URINGKV_IO_URING "Build the io_uring backend (Linux + liburing)" ON)
 option(URINGKV_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+option(URINGKV_TSAN "Build with ThreadSanitizer (data races)" OFF)
 option(URINGKV_BUILD_TESTS "Build unit tests (fetches GoogleTest)" ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
+
+if(URINGKV_SANITIZE AND URINGKV_TSAN)
+  message(FATAL_ERROR "URINGKV_SANITIZE and URINGKV_TSAN cannot be combined")
+endif()
+if(URINGKV_TSAN)
+  add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=thread)
+endif()
 
 if(URINGKV_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)

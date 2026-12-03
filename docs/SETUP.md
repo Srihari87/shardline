@@ -21,6 +21,25 @@ ctest --test-dir build --output-on-failure
 Good for: writing and testing the engine logic, crash tests with `pread`.
 Not for: io_uring, or durability and performance numbers.
 
+For the Go cluster layer (`cluster/`):
+
+```bash
+brew install go               # Go 1.22 or newer
+eval "$(cluster/build-engine.sh)"   # engine as static libraries for cgo
+cd cluster && go test -race ./...
+```
+
+To change the gRPC protocol (`cluster/proto/kv.proto`), regenerate the code
+(the generated files are committed, so this is only needed for edits):
+
+```bash
+brew install protobuf
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.2
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+cd cluster && protoc --proto_path=proto --go_out=kvpb --go_opt=paths=source_relative \
+  --go-grpc_out=kvpb --go-grpc_opt=paths=source_relative proto/kv.proto
+```
+
 ## 2. Linux on your Mac, for io_uring
 
 Pick one. All are free for personal use.
@@ -69,4 +88,5 @@ Tips:
 |---|---|---|
 | `URINGKV_IO_URING` | ON | Build the io_uring backend when on Linux with liburing |
 | `URINGKV_SANITIZE` | OFF | AddressSanitizer + UndefinedBehaviorSanitizer |
+| `URINGKV_TSAN` | OFF | ThreadSanitizer (data races); can't be combined with `URINGKV_SANITIZE` |
 | `URINGKV_BUILD_TESTS` | ON | Unit tests (downloads GoogleTest on first configure) |

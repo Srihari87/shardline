@@ -42,9 +42,9 @@ sync; echo 3 | sudo tee /proc/sys/vm/drop_caches  # cold page cache between runs
 | Phase | Comparison |
 |---|---|
 | 1 | `pread` vs `io_uring`, with and without fsync |
-| 2 | + group commit, `O_DIRECT`, registered buffers, SQPOLL, thread counts |
+| 2 | + group commit (threads × sync), MultiGet batching, registered files, SQPOLL: `bench/matrix.sh` |
 | 3 | uringkv vs RocksDB on YCSB A–F; write/read/space amplification |
-| 4 | throughput vs shard count; bytes moved with vs without pushdown |
+| 4 | bytes moved with vs without pushdown (`uringkv-cli query ... -no-pushdown`); throughput vs shard count |
 | 5 | latency with replication; failover time under fault injection |
 
 ## Results log
