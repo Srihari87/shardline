@@ -15,8 +15,9 @@ add_executable(uringkv_tests
   wal_test.cc
   db_test.cc
   sstable_test.cc
+  exchange_test.cc
 )
-target_link_libraries(uringkv_tests PRIVATE uringkv_engine GTest::gtest_main)
+target_link_libraries(uringkv_tests PRIVATE uringkv_engine uringkv_exchange GTest::gtest_main)
 
 include(GoogleTest)
 gtest_discover_tests(uringkv_tests)

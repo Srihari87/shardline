@@ -38,6 +38,10 @@ if has chaos; then
     chaos/crash_test.sh "${CRASH_ROUNDS:-10}" "$b" "$BUILD"
     stamp "benchmark smoke: $b"
     "$BUILD/bench/uringkv_bench" --backend "$b" --ops 5000 --sync 0
+    stamp "exchange crash test: $b"
+    chaos/exchange_crash_test.sh "${CRASH_ROUNDS:-10}" "$b" "$BUILD"
+    stamp "exchange benchmark smoke: $b"
+    "$BUILD/exchange/exchange_bench" --backend "$b" --orders 5000
   done
 fi
 stamp "ALL CHECKS PASSED ($PHASES)"

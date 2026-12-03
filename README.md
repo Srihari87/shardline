@@ -30,6 +30,7 @@ asynchronous I/O, and later consensus and distributed query execution.
 | L2 | Raft replication | planned ([raft/](raft/README.md)) |
 | L3 | Sharding | planned ([shard/](shard/README.md)) |
 | L4 | Distributed queries | planned ([coordinator/](coordinator/README.md)) |
+| App | **Durable exchange**: order matching on the engine | **working** ([exchange/](exchange/README.md)) |
 
 Full plan with milestones: [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -48,17 +49,22 @@ Full plan with milestones: [docs/ROADMAP.md](docs/ROADMAP.md).
 - **Range scans**: `DB::Scan(start, end, fn)` merges the memtable and every
   SSTable with a heap; the newest version of each key wins and deleted keys
   are skipped.
-- **`DB` API**: `Put`, `Get`, `Delete`, safe to call from multiple threads.
+- **`DB` API**: `Put`, `Get`, `Delete`, `Scan`, and atomic `WriteBatch`
+  (all-or-nothing after a crash), safe to call from multiple threads.
 - **SSTables**: sorted, immutable files with 4 KiB data blocks, an in-memory
   block index (one block read per lookup), tombstones for deletes, and a
   CRC-32 on every block so damage is reported, never returned as data.
 - **Two I/O backends** behind one interface, selectable at runtime:
   `pread` (one system call per operation) and `io_uring` (Linux).
-- **Tests** run against every backend available on the machine (70 on Linux,
-  37 on macOS), under AddressSanitizer and UBSan.
+- **Tests** run against every backend available on the machine (91 on Linux,
+  48 on macOS), under AddressSanitizer and UBSan.
 - **Crash test**: kills the writer with `SIGKILL` at random moments, including
   in the middle of flushes, and checks that every acknowledged write survived.
 - **Benchmark** with p50 / p99 / p99.9 latency.
+- **Durable exchange** ([exchange/](exchange/README.md)): a limit-order
+  matching engine that journals every order with its fills in one atomic
+  batch before acknowledging it, and rebuilds the identical book after
+  `kill -9`.
 
 ## First finding: naive io_uring is slower
 
@@ -145,6 +151,7 @@ s = db->Delete("user:42");
 | `tests/` | GoogleTest unit tests (parameterized over backends) |
 | `bench/` | `uringkv_bench` latency and throughput benchmark |
 | `tools/` | `uringkv_crashtool`, used by the crash test |
+| `exchange/` | Durable matching engine built on the engine (uses tick2trade's order book) |
 | `chaos/` | Crash and fault-injection tests |
 | `raft/`, `shard/`, `coordinator/` | Design notes for layers L2–L4 |
 | `docs/` | Architecture, roadmap, setup, benchmarking |

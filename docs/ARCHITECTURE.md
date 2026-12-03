@@ -41,6 +41,15 @@ Put(key, value)
 
 A write is visible only after step 1 (and durable after step 2).
 
+### Atomic write batches
+
+`DB::Write(WriteBatch)` applies several puts and deletes all-or-nothing. A
+batch is logged as **one** WAL record (type 3) whose value holds every
+operation, so a single checksum covers the whole batch: a torn write drops
+all of it on replay, never a prefix (`TornBatchIsAllOrNothing`). Single
+`Put`/`Delete` calls still log one plain record each. The exchange uses
+batches to store an order together with every fill it caused.
+
 ### Flush and log rotation
 
 When the memtable is full (or on `DB::Flush()`), it is written out as a new

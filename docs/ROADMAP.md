@@ -22,6 +22,7 @@ Goal: a correct, crash-safe engine with a pluggable I/O layer.
 - [x] Reads that check memtable → SSTables (newest first); tombstones stop the search
 - [x] WAL rotation: a new log per memtable; every older log deleted after a flush
       (done together with the flush: a flush without it isn't crash-correct)
+- [x] Atomic `WriteBatch` (one WAL record, one checksum)
 - [ ] Manifest file listing live SSTables (atomic rename for updates), needed
       once compaction replaces several tables at once
 - [x] Iterator / range scan: `SstReader::Iterator` + heap merge of memtable and
@@ -85,3 +86,19 @@ acknowledged writes under failures.
 - Shard splitting and rebalancing while serving traffic
 - Power-loss testing in a VM (cut the virtual disk, then recover)
 - Write our own Raft and compare it to the library
+
+## Exchange (application on the engine)
+
+A durable single-symbol limit-order exchange, `exchange/`.
+
+- [x] Deterministic `Matcher` on tick2trade's array order book (price-time priority)
+- [x] Command + fills journaled in one atomic batch before the acknowledgment
+- [x] Recovery by journal replay, checked against the stored fills
+- [x] Fill history queries by sequence range (range scans)
+- [x] Crash test: book, fills and queue order equal a never-crashed reference
+- [x] Benchmark: matching alone vs journal vs journal + fsync
+- [ ] Book snapshots, so recovery replays only the journal after the last one
+- [ ] Group commit: batch many orders per fsync (with engine phase 2)
+- [ ] Multiple symbols (one book per symbol, shared journal)
+- [ ] Network front end (TCP/gRPC) and a market-data feed of book updates
+- [ ] Replicate the journal with Raft (phase 4) for a hot standby
