@@ -1,0 +1,44 @@
+# A 3-node cluster: metadata service, three storage nodes, a coordinator.
+#
+#   docker compose up --build -d
+#   docker compose exec coord uringkv-cli load 10000
+#   docker compose exec coord uringkv-cli query sum
+#   docker compose exec coord uringkv-cli query sum -no-pushdown
+#   docker compose stop node2     # queries on its shards fail, naming the shard;
+#                                 # keys on other nodes keep working
+#   docker compose down -v
+x-image: &image
+  build:
+    context: .
+    dockerfile: docker/Dockerfile.cluster
+  image: uringkv-cluster
+
+services:
+  meta:
+    <<: *image
+    command: uringkv-meta -listen :7000 -nodes node1:7001,node2:7001,node3:7001 -splits g,n,t
+
+  node1: &node
+    <<: *image
+    command: uringkv-node -listen :7001 -advertise node1:7001 -dir /data -meta meta:7000
+    volumes: [node1:/data]
+    depends_on: [meta]
+  node2:
+    <<: *node
+    command: uringkv-node -listen :7001 -advertise node2:7001 -dir /data -meta meta:7000
+    volumes: [node2:/data]
+  node3:
+    <<: *node
+    command: uringkv-node -listen :7001 -advertise node3:7001 -dir /data -meta meta:7000
+    volumes: [node3:/data]
+
+  coord:
+    <<: *image
+    command: uringkv-coord -listen :7100 -meta meta:7000
+    ports: ["127.0.0.1:7100:7100"]
+    depends_on: [meta, node1, node2, node3]
+
+volumes:
+  node1: {}
+  node2: {}
+  node3: {}
