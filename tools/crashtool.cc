@@ -25,6 +25,11 @@ int Open(const char* dir, const char* backend, std::unique_ptr<uringkv::DB>* db)
   opts.dir = dir;
   opts.backend = backend;
   opts.sync = true;
+  // small memtable so flushes (SSTable write, WAL rotation) happen every
+  // round and sometimes get killed mid-way. Not smaller: without compaction
+  // (phase 3) every flush adds a table, and reads and open files grow with
+  // the table count across rounds.
+  opts.memtable_bytes = 1u << 20;
   const uringkv::Status s = uringkv::DB::Open(opts, db);
   if (!s.ok()) {
     std::fprintf(stderr, "open: %s\n", s.ToString().c_str());
@@ -65,7 +70,14 @@ int main(int argc, char** argv) {
         return 1;
       }
     }
-    std::printf("ok: keys 0..%ld intact (%zu live keys)\n", n, db->live_keys());
+    size_t live = 0;
+    const uringkv::Status cs = db->CountLiveKeys(&live);
+    if (!cs.ok()) {
+      std::fprintf(stderr, "count: %s\n", cs.ToString().c_str());
+      return 1;
+    }
+    std::printf("ok: keys 0..%ld intact (%zu live keys, %zu sstables)\n", n, live,
+                db->sstable_count());
     return 0;
   }
   std::fprintf(stderr,

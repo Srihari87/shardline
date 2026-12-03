@@ -1,8 +1,18 @@
 name: CI
 
 on:
+  # PRs, plus main after a merge. Not every branch push: with stacked PRs that
+  # queued two macOS jobs per push, and GitHub's macOS runners are scarce
+  # (jobs sat in the queue for 15 minutes without ever starting).
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A newer commit on the same PR cancels the run for the older one.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux:
