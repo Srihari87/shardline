@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -52,6 +53,13 @@ class DB {
   Status Delete(std::string_view key);
   // NotFound if the key is absent or deleted.
   Status Get(std::string_view key, std::string* value) const;
+
+  // Visits live keys in [start, end) in key order; an empty end means "to
+  // the last key". fn returns false to stop early. Deleted keys are skipped.
+  // Holds the DB lock for the whole scan (writers wait), so fn must not call
+  // back into the DB, and the views it gets are valid only during the call.
+  using ScanFn = std::function<bool(std::string_view key, std::string_view value)>;
+  Status Scan(std::string_view start, std::string_view end, const ScanFn& fn) const;
 
   // Flush the memtable to an SSTable now (no-op if it is empty).
   Status Flush();

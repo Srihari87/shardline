@@ -4,6 +4,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -192,6 +194,100 @@ TEST_P(DBTest, LeftoverOldWalNeverResurrectsOldValues) {
   db = OpenDB();
   EXPECT_EQ(Get(db.get(), "a"), "new");
   EXPECT_EQ(FilesWithSuffix(".log"), 1u);
+}
+
+// ── range scans ─────────────────────────────────────────────────────────────
+
+using KV = std::vector<std::pair<std::string, std::string>>;
+
+KV ScanAll(DB* db, std::string_view start = "", std::string_view end = "", size_t limit = SIZE_MAX) {
+  KV out;
+  EXPECT_TRUE(db->Scan(start, end, [&](std::string_view k, std::string_view v) {
+                  out.emplace_back(k, v);
+                  return out.size() < limit;
+                }).ok());
+  return out;
+}
+
+TEST_P(DBTest, ScanMergesMemtableAndTables) {
+  auto db = OpenDB();
+  ASSERT_TRUE(db->Put("a", "1").ok());
+  ASSERT_TRUE(db->Put("c", "old").ok());
+  ASSERT_TRUE(db->Put("e", "gone-later").ok());
+  ASSERT_TRUE(db->Flush().ok());            // table 1: a c e
+  ASSERT_TRUE(db->Put("b", "2").ok());
+  ASSERT_TRUE(db->Put("c", "new").ok());
+  ASSERT_TRUE(db->Flush().ok());            // table 2: b c(new)
+  ASSERT_TRUE(db->Delete("e").ok());        // memtable: e(tombstone) f
+  ASSERT_TRUE(db->Put("f", "3").ok());
+
+  const KV want = {{"a", "1"}, {"b", "2"}, {"c", "new"}, {"f", "3"}};
+  EXPECT_EQ(ScanAll(db.get()), want);
+  db.reset();
+  db = OpenDB();
+  EXPECT_EQ(ScanAll(db.get()), want);  // same answer after recovery
+}
+
+TEST_P(DBTest, ScanBoundsAndEarlyStop) {
+  auto db = OpenDB(/*memtable_bytes=*/4 * 1024);  // spreads keys over many tables
+  for (int i = 0; i < 1000; ++i) {
+    char k[16];
+    std::snprintf(k, sizeof(k), "k%04d", i);
+    ASSERT_TRUE(db->Put(k, std::to_string(i)).ok());
+  }
+  ASSERT_GT(db->sstable_count(), 5u);
+
+  KV got = ScanAll(db.get(), "k0100", "k0110");  // end is exclusive
+  ASSERT_EQ(got.size(), 10u);
+  EXPECT_EQ(got.front().first, "k0100");
+  EXPECT_EQ(got.back().first, "k0109");
+
+  got = ScanAll(db.get(), "k0995");  // no end: to the last key
+  ASSERT_EQ(got.size(), 5u);
+  EXPECT_EQ(got.back().first, "k0999");
+
+  got = ScanAll(db.get(), "", "", /*limit=*/3);  // fn returned false
+  ASSERT_EQ(got.size(), 3u);
+  EXPECT_EQ(got[2].first, "k0002");
+
+  EXPECT_TRUE(ScanAll(db.get(), "z").empty());
+  EXPECT_TRUE(ScanAll(db.get(), "k0500", "k0500").empty());
+}
+
+// Random puts, deletes and flushes, checked against std::map after every
+// phase, including after reopening.
+TEST_P(DBTest, ScanMatchesAModelUnderRandomOperations) {
+  std::mt19937 rng(42);
+  std::map<std::string, std::string> model;
+  auto db = OpenDB(/*memtable_bytes=*/2 * 1024);
+  auto check = [&] {
+    KV want(model.begin(), model.end());
+    ASSERT_EQ(ScanAll(db.get()), want);
+    // and a random sub-range
+    std::string lo = "k" + std::to_string(rng() % 300), hi = "k" + std::to_string(rng() % 300);
+    if (hi < lo) std::swap(lo, hi);
+    KV sub(model.lower_bound(lo), model.lower_bound(hi));
+    ASSERT_EQ(ScanAll(db.get(), lo, hi), sub) << lo << ".." << hi;
+  };
+  for (int round = 0; round < 5; ++round) {
+    for (int op = 0; op < 600; ++op) {
+      const std::string k = "k" + std::to_string(rng() % 300);
+      if (rng() % 4 == 0) {
+        ASSERT_TRUE(db->Delete(k).ok());
+        model.erase(k);
+      } else {
+        const std::string v = "v" + std::to_string(rng());
+        ASSERT_TRUE(db->Put(k, v).ok());
+        model[k] = v;
+      }
+      if (rng() % 97 == 0) ASSERT_TRUE(db->Flush().ok());
+    }
+    check();
+    db.reset();
+    db = OpenDB(2 * 1024);
+    check();
+  }
+  EXPECT_GT(db->sstable_count(), 10u);
 }
 
 // ── concurrency ─────────────────────────────────────────────────────────────

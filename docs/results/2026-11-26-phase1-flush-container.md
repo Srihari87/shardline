@@ -35,3 +35,16 @@ build-linux-rel/bench/uringkv_bench --backend io_uring --ops 100000 --value-size
   pattern as writes. Batching (phase 2) is what changes that.
 - The `max` put latency (17–32 ms) is the flush: it runs inline on the
   writer that fills the memtable. Background flush is on the roadmap.
+
+## Update 2026-12-03: range scans
+
+Same setup, with `scan100` (1,000 scans of 100 consecutive keys from random
+start points, across the memtable and 4 SSTables):
+
+| Backend | Op | ops/s | mean | p50 | p99 | max |
+|---|---|---|---|---|---|---|
+| pread | scan100 | 22,113 | 45.20 µs | 47.42 µs | 70.38 µs | 136.33 µs |
+| io_uring | scan100 | 6,924 | 144.37 µs | 152.79 µs | 242.62 µs | 273.33 µs |
+
+A scan reads a few blocks per table one at a time; issuing those reads
+together is exactly what batched io_uring submission (phase 2) is for.

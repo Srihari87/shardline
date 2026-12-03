@@ -273,4 +273,47 @@ Status SstReader::ForEach(
   return Status::OK();
 }
 
+// ──────────────────────────────── iterator ────────────────────────────────
+
+Status SstReader::Iterator::LoadBlock(size_t i) {
+  entries_.clear();
+  pos_ = 0;
+  for (block_index_ = i; block_index_ < r_->index_.size(); ++block_index_) {
+    Status s = r_->ReadBlock(r_->index_[block_index_], &block_);
+    if (!s.ok()) return s;
+    s = ParseBlock(block_, [&](std::string_view k, std::optional<std::string_view> v) {
+      entries_.push_back({k, v});
+      return true;
+    });
+    if (!s.ok()) {
+      entries_.clear();
+      return s;
+    }
+    if (!entries_.empty()) break;
+  }
+  return Status::OK();
+}
+
+Status SstReader::Iterator::SeekToFirst() { return LoadBlock(0); }
+
+Status SstReader::Iterator::Seek(std::string_view target) {
+  // The first block whose last key is >= target holds the answer, if any.
+  auto it = std::lower_bound(r_->index_.begin(), r_->index_.end(), target,
+                             [](const IndexEntry& e, std::string_view k) {
+                               return std::string_view(e.last_key) < k;
+                             });
+  Status s = LoadBlock(static_cast<size_t>(it - r_->index_.begin()));
+  if (!s.ok()) return s;
+  while (Valid() && key() < target) {
+    s = Next();
+    if (!s.ok()) return s;
+  }
+  return Status::OK();
+}
+
+Status SstReader::Iterator::Next() {
+  if (++pos_ < entries_.size()) return Status::OK();
+  return LoadBlock(block_index_ + 1);
+}
+
 }  // namespace uringkv
