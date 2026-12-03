@@ -43,7 +43,10 @@ Status Wal::Open(const std::string& path, IoBackend* io, std::unique_ptr<Wal>* o
   return Status::OK();
 }
 
-Wal::~Wal() { ::close(fd_); }
+Wal::~Wal() {
+  io_->forget(fd_);
+  ::close(fd_);
+}
 
 Status Wal::Replay(const std::function<void(const WalRecord&)>& fn, uint64_t* valid_bytes) {
   // Read the whole log in chunks and decode records from a carry-over buffer.

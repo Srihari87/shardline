@@ -46,6 +46,8 @@ class PreadBackend final : public IoBackend {
     return Status::OK();
   }
 
+  void forget(int) override {}  // no per-fd state
+
   Status sync(int fd) override {
 #if defined(__APPLE__)
     // macOS has no fdatasync. (fsync there doesn't force the drive's cache;

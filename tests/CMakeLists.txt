@@ -16,8 +16,12 @@ add_executable(uringkv_tests
   db_test.cc
   sstable_test.cc
   exchange_test.cc
+  io_backend_test.cc
+  db_phase2_test.cc
+  db_phase3_test.cc
 )
 target_link_libraries(uringkv_tests PRIVATE uringkv_engine uringkv_exchange GTest::gtest_main)
 
 include(GoogleTest)
-gtest_discover_tests(uringkv_tests)
+# Listing tests creates io_uring rings; give slow VMs time.
+gtest_discover_tests(uringkv_tests DISCOVERY_TIMEOUT 120)

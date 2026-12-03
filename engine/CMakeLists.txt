@@ -16,3 +16,9 @@ if(URINGKV_HAVE_IO_URING)
   target_link_libraries(uringkv_engine PUBLIC ${LIBURING_LIBRARY})
   target_compile_definitions(uringkv_engine PUBLIC URINGKV_HAVE_IO_URING=1)
 endif()
+
+# C API for the Go cluster layer (cgo). Position-independent so it can be
+# linked into Go binaries.
+add_library(uringkv_c STATIC src/c_api.cc)
+target_link_libraries(uringkv_c PUBLIC uringkv_engine)
+set_target_properties(uringkv_engine uringkv_c PROPERTIES POSITION_INDEPENDENT_CODE ON)

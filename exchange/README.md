@@ -74,8 +74,9 @@ commands. Single runs, for comparison only.
   ~280 µs, about **7,000×** more, and all of it is the `fsync`.
 - That is why production exchanges never fsync per order: they **group
   commit** (one fsync for every order that arrived meanwhile) or replicate
-  the journal to another machine's memory before acknowledging. Both are on
-  the roadmap (engine phase 2, and Raft in phase 4).
+  the journal to another machine's memory before acknowledging. The engine
+  now has group commit; the exchange's single sequencer thread can use it
+  once acknowledgments are pipelined (roadmap), and replication is phase 5.
 - One synchronous io_uring submission per write is slower than `pwrite`,
   the same finding as the engine benchmark; batching fixes it.
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdlib>
 #include <filesystem>
 #include <random>
 #include <string>
@@ -29,10 +30,25 @@ class TempDir {
   std::filesystem::path path_;
 };
 
-// Backends available on this machine: always pread, plus io_uring on Linux.
-inline std::vector<std::string> AvailableBackends() {
+// Backends available here: pread, plus the io_uring variants the kernel allows.
+// The heavier DB and exchange suites: pread and plain io_uring. The SQPOLL and
+// registered-file variants change only how I/O is submitted, so they run the
+// I/O, SSTable and phase 2/3 suites (which include compaction's file churn).
+// Set URINGKV_ALL_BACKENDS=1 to run everything on every variant.
+inline std::vector<std::string> AvailableBackends();
+inline std::vector<std::string> CoreBackends() {
+  const char* all = std::getenv("URINGKV_ALL_BACKENDS");
+  if (all != nullptr && std::string(all) == "1") return AvailableBackends();
   std::vector<std::string> names{"pread"};
-  if (io_uring_available()) names.push_back("io_uring");
+  if (backend_available("io_uring")) names.emplace_back("io_uring");
+  return names;
+}
+
+inline std::vector<std::string> AvailableBackends() {
+  std::vector<std::string> names;
+  for (std::string_view n : all_backend_names()) {
+    if (backend_available(n)) names.emplace_back(n);
+  }
   return names;
 }
 

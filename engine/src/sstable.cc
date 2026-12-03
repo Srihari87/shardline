@@ -5,8 +5,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <unordered_map>
 #include <cerrno>
 
+#include "bloom.h"
 #include "coding.h"
 #include "uringkv/crc32.h"
 
@@ -19,9 +21,10 @@ using coding::PutU32;
 using coding::PutU64;
 
 constexpr uint64_t kMagic = 0x31545353564B5255ULL;  // "URKVSST1" read little-endian
-constexpr uint32_t kVersion = 1;
-constexpr size_t kFooterBody = 8 + 4 + 8 + 4 + 8 + 4;  // fields covered by the footer crc
-constexpr size_t kFooterSize = kFooterBody + 4;        // 40
+constexpr uint32_t kVersion = 2;  // 2 = with a bloom filter block
+// magic, version, index offset, index size, filter offset, filter size, entries, blocks
+constexpr size_t kFooterBody = 8 + 4 + 8 + 4 + 8 + 4 + 8 + 4;
+constexpr size_t kFooterSize = kFooterBody + 4;  // + crc = 52
 constexpr size_t kCrcSize = 4;
 constexpr size_t kEntryHeader = 1 + 4 + 4;  // type + klen + vlen
 constexpr uint8_t kTypePut = 1;
@@ -65,7 +68,10 @@ Status SstWriter::Create(const std::string& path, IoBackend* io, const SstOption
 }
 
 SstWriter::~SstWriter() {
-  if (fd_ >= 0) ::close(fd_);
+  if (fd_ >= 0) {
+    io_->forget(fd_);
+    ::close(fd_);
+  }
 }
 
 Status SstWriter::Add(std::string_view key, std::optional<std::string_view> value) {
@@ -82,6 +88,7 @@ Status SstWriter::Add(std::string_view key, std::optional<std::string_view> valu
   block_.append(v);
   block_last_key_.assign(key);
   last_key_.assign(key);
+  if (options_.bloom_bits_per_key > 0) key_hashes_.push_back(bloom::Hash(key));
   ++entries_;
   return block_.size() >= options_.block_size ? FlushBlock() : Status::OK();
 }
@@ -114,6 +121,16 @@ Status SstWriter::Finish() {
   Status s = FlushBlock();
   if (!s.ok()) return s;
 
+  // Filter block (empty when filters are off), then the index.
+  const uint64_t filter_offset = offset_;
+  std::string filter = options_.bloom_bits_per_key > 0
+                           ? bloom::Build(key_hashes_, options_.bloom_bits_per_key)
+                           : std::string();
+  const auto filter_size = static_cast<uint32_t>(filter.size());
+  PutU32(&filter, crc32(filter.data(), filter_size));
+  s = WriteRaw(filter);
+  if (!s.ok()) return s;
+
   const uint64_t index_offset = offset_;
   const auto index_size = static_cast<uint32_t>(index_.size());
   std::string index_block = index_;
@@ -126,6 +143,8 @@ Status SstWriter::Finish() {
   PutU32(&footer, kVersion);
   PutU64(&footer, index_offset);
   PutU32(&footer, index_size);
+  PutU64(&footer, filter_offset);
+  PutU32(&footer, filter_size);
   PutU64(&footer, entries_);
   PutU32(&footer, blocks_);
   PutU32(&footer, crc32(footer.data(), footer.size()));
@@ -134,6 +153,7 @@ Status SstWriter::Finish() {
 
   s = io_->sync(fd_);
   if (!s.ok()) return s;
+  io_->forget(fd_);
   if (::close(fd_) != 0) {
     fd_ = -1;
     return Status::FromErrno("close sstable", errno);
@@ -145,10 +165,11 @@ Status SstWriter::Finish() {
 
 // ───────────────────────────────── reader ─────────────────────────────────
 
-Status SstReader::Open(const std::string& path, IoBackend* io, std::unique_ptr<SstReader>* out) {
+Status SstReader::Open(const std::string& path, IoBackend* io, std::unique_ptr<SstReader>* out,
+                       const SstReaderOptions& options) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) return Status::FromErrno("open " + path, errno);
-  std::unique_ptr<SstReader> r(new SstReader(fd, io));
+  std::unique_ptr<SstReader> r(new SstReader(fd, io, options));
 
   struct stat st {};
   if (::fstat(fd, &st) != 0) return Status::FromErrno("fstat " + path, errno);
@@ -168,11 +189,30 @@ Status SstReader::Open(const std::string& path, IoBackend* io, std::unique_ptr<S
   if (GetU32(footer.data() + 8) != kVersion) return Status::Corruption("sstable: unsupported version");
   const uint64_t index_offset = GetU64(footer.data() + 12);
   const uint32_t index_size = GetU32(footer.data() + 20);
-  r->entries_ = GetU64(footer.data() + 24);
-  const uint32_t block_count = GetU32(footer.data() + 32);
-  if (index_offset + index_size + kCrcSize + kFooterSize != r->file_size_) {
+  const uint64_t filter_offset = GetU64(footer.data() + 24);
+  const uint32_t filter_size = GetU32(footer.data() + 32);
+  r->entries_ = GetU64(footer.data() + 36);
+  const uint32_t block_count = GetU32(footer.data() + 44);
+  // Overflow-safe layout checks: [data][filter+crc][index+crc][footer]
+  if (index_offset > r->file_size_ || index_size > r->file_size_ ||
+      index_offset + index_size + kCrcSize + kFooterSize != r->file_size_) {
     return Status::Corruption("sstable: index does not end where the footer begins");
   }
+  if (filter_offset > index_offset || filter_size > index_offset ||
+      filter_offset + filter_size + kCrcSize != index_offset) {
+    return Status::Corruption("sstable: filter does not end where the index begins");
+  }
+
+  // Filter block.
+  std::string filter(filter_size + kCrcSize, '\0');
+  s = io->read_at(fd, filter.data(), filter.size(), filter_offset, &n);
+  if (!s.ok()) return s;
+  if (n != filter.size()) return Status::Corruption("sstable: short filter read");
+  if (crc32(filter.data(), filter_size) != GetU32(filter.data() + filter_size)) {
+    return Status::Corruption("sstable: filter checksum mismatch");
+  }
+  filter.resize(filter_size);
+  r->filter_ = std::move(filter);
 
   // Index block.
   std::string index(index_size + kCrcSize, '\0');
@@ -198,14 +238,14 @@ Status SstReader::Open(const std::string& path, IoBackend* io, std::unique_ptr<S
     e.size = GetU32(index.data() + pos + klen + 8);
     pos += klen + 12;
     if (e.offset != expected_offset || e.size == 0 ||
-        e.offset + e.size + kCrcSize > index_offset ||
+        e.offset + e.size + kCrcSize > filter_offset ||
         (!r->index_.empty() && e.last_key <= r->index_.back().last_key)) {
       return Status::Corruption("sstable: inconsistent index entry");
     }
     expected_offset = e.offset + e.size + kCrcSize;
     r->index_.push_back(std::move(e));
   }
-  if (r->index_.size() != block_count || expected_offset != index_offset) {
+  if (r->index_.size() != block_count || expected_offset != filter_offset) {
     return Status::Corruption("sstable: index does not cover the data blocks");
   }
 
@@ -213,34 +253,50 @@ Status SstReader::Open(const std::string& path, IoBackend* io, std::unique_ptr<S
   return Status::OK();
 }
 
-SstReader::~SstReader() { ::close(fd_); }
+SstReader::~SstReader() {
+  io_->forget(fd_);
+  ::close(fd_);
+}
 
-Status SstReader::ReadBlock(const IndexEntry& e, std::string* block) const {
-  block->resize(e.size + kCrcSize);
-  size_t n = 0;
-  Status s = io_->read_at(fd_, block->data(), block->size(), e.offset, &n);
-  if (!s.ok()) return s;
-  if (n != block->size()) return Status::Corruption("sstable: short block read");
-  if (crc32(block->data(), e.size) != GetU32(block->data() + e.size)) {
+Status SstReader::VerifyBlock(const IndexEntry& e, std::string* raw) {
+  if (crc32(raw->data(), e.size) != GetU32(raw->data() + e.size)) {
     return Status::Corruption("sstable: block checksum mismatch at offset " +
                               std::to_string(e.offset));
   }
-  block->resize(e.size);
+  raw->resize(e.size);
   return Status::OK();
 }
 
-Status SstReader::Get(std::string_view key, SstLookup* result) const {
-  *result = SstLookup{};
+Status SstReader::ReadBlock(const IndexEntry& e, BlockCache::Block* block) const {
+  if (opt_.cache != nullptr) {
+    if (auto cached = opt_.cache->Lookup(opt_.cache_id, e.offset)) {
+      *block = std::move(cached);
+      return Status::OK();
+    }
+  }
+  auto raw = std::make_shared<std::string>(e.size + kCrcSize, '\0');
+  size_t n = 0;
+  Status s = io_->read_at(fd_, raw->data(), raw->size(), e.offset, &n);
+  if (!s.ok()) return s;
+  if (n != raw->size()) return Status::Corruption("sstable: short block read");
+  s = VerifyBlock(e, raw.get());
+  if (!s.ok()) return s;
+  if (opt_.cache != nullptr) opt_.cache->Insert(opt_.cache_id, e.offset, raw);
+  *block = std::move(raw);
+  return Status::OK();
+}
+
+size_t SstReader::FindBlock(std::string_view key) const {
   // First block whose last key is >= the key: the only block that can hold it.
   auto it = std::lower_bound(index_.begin(), index_.end(), key,
                              [](const IndexEntry& e, std::string_view k) {
                                return std::string_view(e.last_key) < k;
                              });
-  if (it == index_.end()) return Status::OK();  // larger than every key in the file
+  return static_cast<size_t>(it - index_.begin());
+}
 
-  std::string block;
-  Status s = ReadBlock(*it, &block);
-  if (!s.ok()) return s;
+namespace {
+Status LookupInBlock(const std::string& block, std::string_view key, SstLookup* result) {
   return ParseBlock(block, [&](std::string_view k, std::optional<std::string_view> v) {
     if (k < key) return true;  // keep scanning
     if (k == key) {
@@ -254,15 +310,81 @@ Status SstReader::Get(std::string_view key, SstLookup* result) const {
     return false;  // found it, or passed where it would be
   });
 }
+}  // namespace
+
+Status SstReader::Get(std::string_view key, SstLookup* result) const {
+  *result = SstLookup{};
+  if (!bloom::MayContain(filter_, bloom::Hash(key))) {
+    filter_skips_.fetch_add(1, std::memory_order_relaxed);
+    return Status::OK();
+  }
+  const size_t b = FindBlock(key);
+  if (b == index_.size()) return Status::OK();  // larger than every key in the file
+  BlockCache::Block block;
+  Status s = ReadBlock(index_[b], &block);
+  if (!s.ok()) return s;
+  return LookupInBlock(*block, key, result);
+}
+
+Status SstReader::MultiGet(std::span<const std::string_view> keys, std::span<const bool> want,
+                           std::span<SstLookup> results) const {
+  // block index -> its data, for every block some wanted key needs
+  std::unordered_map<size_t, BlockCache::Block> blocks;
+  std::vector<size_t> block_of(keys.size(), index_.size());
+  std::vector<size_t> to_read;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    results[i] = SstLookup{};
+    if (!want[i]) continue;
+    if (!bloom::MayContain(filter_, bloom::Hash(keys[i]))) {
+      filter_skips_.fetch_add(1, std::memory_order_relaxed);
+      continue;
+    }
+    const size_t b = FindBlock(keys[i]);
+    block_of[i] = b;
+    if (b == index_.size() || blocks.count(b) != 0) continue;
+    BlockCache::Block cached;
+    if (opt_.cache != nullptr) cached = opt_.cache->Lookup(opt_.cache_id, index_[b].offset);
+    if (cached == nullptr) to_read.push_back(b);
+    blocks.emplace(b, std::move(cached));
+  }
+
+  if (!to_read.empty()) {
+    std::vector<std::shared_ptr<std::string>> raws(to_read.size());
+    std::vector<size_t> got(to_read.size(), 0);
+    std::vector<ReadOp> ops(to_read.size());
+    for (size_t j = 0; j < to_read.size(); ++j) {
+      const IndexEntry& e = index_[to_read[j]];
+      raws[j] = std::make_shared<std::string>(e.size + kCrcSize, '\0');
+      ops[j] = ReadOp{fd_, raws[j]->data(), raws[j]->size(), e.offset, &got[j]};
+    }
+    Status s = io_->read_batch(ops);  // all misses in one submission
+    if (!s.ok()) return s;
+    for (size_t j = 0; j < to_read.size(); ++j) {
+      const IndexEntry& e = index_[to_read[j]];
+      if (got[j] != raws[j]->size()) return Status::Corruption("sstable: short block read");
+      s = VerifyBlock(e, raws[j].get());
+      if (!s.ok()) return s;
+      if (opt_.cache != nullptr) opt_.cache->Insert(opt_.cache_id, e.offset, raws[j]);
+      blocks[to_read[j]] = raws[j];
+    }
+  }
+
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (!want[i] || block_of[i] == index_.size()) continue;
+    Status s = LookupInBlock(*blocks[block_of[i]], keys[i], &results[i]);
+    if (!s.ok()) return s;
+  }
+  return Status::OK();
+}
 
 Status SstReader::ForEach(
     const std::function<void(std::string_view, std::optional<std::string_view>)>& fn) const {
-  std::string block;
+  BlockCache::Block block;
   uint64_t seen = 0;
   for (const IndexEntry& e : index_) {
     Status s = ReadBlock(e, &block);
     if (!s.ok()) return s;
-    s = ParseBlock(block, [&](std::string_view k, std::optional<std::string_view> v) {
+    s = ParseBlock(*block, [&](std::string_view k, std::optional<std::string_view> v) {
       fn(k, v);
       ++seen;
       return true;
@@ -281,7 +403,7 @@ Status SstReader::Iterator::LoadBlock(size_t i) {
   for (block_index_ = i; block_index_ < r_->index_.size(); ++block_index_) {
     Status s = r_->ReadBlock(r_->index_[block_index_], &block_);
     if (!s.ok()) return s;
-    s = ParseBlock(block_, [&](std::string_view k, std::optional<std::string_view> v) {
+    s = ParseBlock(*block_, [&](std::string_view k, std::optional<std::string_view> v) {
       entries_.push_back({k, v});
       return true;
     });

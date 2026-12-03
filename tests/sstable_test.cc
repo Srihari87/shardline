@@ -28,6 +28,11 @@ class CountingBackend final : public IoBackend {
     return inner_->read_at(fd, buf, len, off, n);
   }
   Status sync(int fd) override { return inner_->sync(fd); }
+  Status read_batch(std::span<const ReadOp> ops) override {
+    reads += static_cast<int>(ops.size());
+    return inner_->read_batch(ops);
+  }
+  void forget(int fd) override { inner_->forget(fd); }
   std::atomic<int> reads{0};
 
  private:

@@ -1,13 +1,16 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "uringkv/block_cache.h"
 #include "uringkv/io_backend.h"
 #include "uringkv/status.h"
 
@@ -18,18 +21,20 @@ namespace uringkv {
 //
 // File layout (integers little-endian; see docs/ARCHITECTURE.md):
 //
-//   [data block][crc32] [data block][crc32] ... [index block][crc32] [footer]
+//   [data block][crc32] ... [bloom filter][crc32] [index block][crc32] [footer]
 //
 //   data block entry : type u8 (1 put, 2 tombstone) | klen u32 | vlen u32 | key | value
 //   index entry      : klen u32 | last key of the block | offset u64 | size u32
-//   footer (40 bytes): magic u64 | version u32 | index offset u64 | index size u32
-//                      | entry count u64 | block count u32 | crc32 of the preceding 36 bytes
+//   footer (52 bytes): magic u64 | version u32 (2) | index offset u64 | index size u32
+//                      | filter offset u64 | filter size u32 | entry count u64
+//                      | block count u32 | crc32 of the preceding 48 bytes
 //
 // Every block is followed by the CRC-32 of its bytes, so a damaged file is
 // reported as Corruption instead of returning wrong data.
 
 struct SstOptions {
   size_t block_size = 4096;  // target size of a data block before it is cut
+  int bloom_bits_per_key = 10;  // 0 = no filter (~1% false positives at 10)
 };
 
 class SstWriter {
@@ -65,6 +70,7 @@ class SstWriter {
   std::string block_last_key_;  // last key in the current block
   std::string last_key_;        // last key added overall
   std::string index_;           // encoded index entries so far
+  std::vector<uint32_t> key_hashes_;  // for the bloom filter
   uint64_t offset_ = 0;         // bytes written so far
   uint64_t entries_ = 0;
   uint32_t blocks_ = 0;
@@ -82,10 +88,16 @@ struct SstLookup {
   std::string value;
 };
 
+struct SstReaderOptions {
+  BlockCache* cache = nullptr;  // optional, shared between tables
+  uint64_t cache_id = 0;        // unique per table within one cache
+};
+
 class SstReader {
  public:
   // Reads and checks the footer and index. Corruption if they are damaged.
-  static Status Open(const std::string& path, IoBackend* io, std::unique_ptr<SstReader>* out);
+  static Status Open(const std::string& path, IoBackend* io, std::unique_ptr<SstReader>* out,
+                     const SstReaderOptions& options = {});
   ~SstReader();
 
   SstReader(const SstReader&) = delete;
@@ -93,6 +105,12 @@ class SstReader {
 
   // Binary-searches the index and reads at most one data block.
   Status Get(std::string_view key, SstLookup* result) const;
+
+  // Looks up every keys[i] with want[i] set, writing results[i]. Collects the
+  // distinct blocks those keys need that aren't cached and reads them with
+  // ONE IoBackend::read_batch call (one io_uring submission).
+  Status MultiGet(std::span<const std::string_view> keys, std::span<const bool> want,
+                  std::span<SstLookup> results) const;
 
   // Visits every entry in key order (value is nullopt for tombstones),
   // checking every block's checksum.
@@ -103,6 +121,8 @@ class SstReader {
   uint64_t entries() const { return entries_; }
   uint32_t blocks() const { return static_cast<uint32_t>(index_.size()); }
   uint64_t file_size() const { return file_size_; }
+  // Lookups answered "not here" by the bloom filter, without reading a block.
+  uint64_t filter_skips() const { return filter_skips_.load(std::memory_order_relaxed); }
 
   // Walks entries in key order, tombstones included, reading one data block
   // at a time (checksum-checked) as it goes. Starts unpositioned: call Seek
@@ -135,7 +155,7 @@ class SstReader {
 
     const SstReader* r_;
     size_t block_index_ = 0;
-    std::string block_;
+    BlockCache::Block block_;
     std::vector<Entry> entries_;
     size_t pos_ = 0;
   };
@@ -149,12 +169,20 @@ class SstReader {
     uint32_t size;  // block bytes, not counting the trailing crc
   };
 
-  SstReader(int fd, IoBackend* io) : fd_(fd), io_(io) {}
-  Status ReadBlock(const IndexEntry& e, std::string* block) const;
+  SstReader(int fd, IoBackend* io, const SstReaderOptions& o) : fd_(fd), io_(io), opt_(o) {}
+  // From the cache, or read + checksum-verify (+ insert into the cache).
+  Status ReadBlock(const IndexEntry& e, BlockCache::Block* block) const;
+  // Checks the crc trailing a raw block read and strips it.
+  static Status VerifyBlock(const IndexEntry& e, std::string* raw);
+  // Index of the only block that can hold key, or index_.size() if none.
+  size_t FindBlock(std::string_view key) const;
 
   int fd_;
   IoBackend* io_;
+  SstReaderOptions opt_;
   std::vector<IndexEntry> index_;
+  std::string filter_;  // bloom filter bits (empty = no filter)
+  mutable std::atomic<uint64_t> filter_skips_{0};
   uint64_t entries_ = 0;
   uint64_t file_size_ = 0;
 };
