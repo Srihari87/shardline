@@ -42,6 +42,16 @@ int shardline_aggregate(shardline_db* db, const char* start, size_t start_len, c
                       uint64_t* numeric, uint64_t* skipped, int64_t* sum, int64_t* min,
                       int64_t* max, uint64_t* bytes_scanned, char** err);
 
+/* Engine counters since open (see DBStats in db.h). */
+typedef struct shardline_stats {
+  uint64_t writes, wal_appends, wal_syncs, flushes, compactions, write_stalls;
+  uint64_t user_bytes, flush_bytes, compaction_bytes;
+  uint64_t block_cache_hits, block_cache_misses, bloom_skips;
+  uint64_t sstables, memtable_entries;
+} shardline_stats;
+
+void shardline_get_stats(shardline_db* db, shardline_stats* out);
+
 #ifdef __cplusplus
 }
 #endif

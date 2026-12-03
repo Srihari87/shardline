@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shardline Dashboard</title>
+  <meta name="description" content="Live metrics for a Shardline cluster and recorded benchmark results.">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Shardline</h1>
+        <p class="sub">LSM storage engine (C++20, io_uring) · sharded cluster (Go, gRPC)</p>
+      </div>
+    </div>
+    <div class="status">
+      <span id="mode" class="pill">connecting…</span>
+      <span id="mapver" class="muted"></span>
+    </div>
+  </header>
+
+  <div id="demo-banner" class="banner" hidden>
+    Static demo: recorded benchmark results. For live metrics, run the cluster
+    (<code>docker compose up --build -d</code>) and open
+    <code>http://localhost:8080</code>.
+  </div>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
+    <button role="tab" data-tab="engine">Engine</button>
+    <button role="tab" data-tab="query">Query</button>
+    <button role="tab" data-tab="bench">Benchmarks</button>
+  </nav>
+
+  <main>
+    <section id="tab-overview" class="tab">
+      <div class="kpis" id="kpis"></div>
+      <div class="grid2">
+        <figure class="card">
+          <figcaption>Coordinator requests per second <span class="muted">· last 2 minutes</span></figcaption>
+          <svg id="chart-ops" class="chart" viewBox="0 0 600 160" role="img" aria-label="Requests per second over the last two minutes"></svg>
+        </figure>
+        <figure class="card">
+          <figcaption>Request latency, p50 and p99 <span class="muted">· µs</span></figcaption>
+          <svg id="chart-lat" class="chart" viewBox="0 0 600 160" role="img" aria-label="p50 and p99 latency over the last two minutes"></svg>
+          <div class="legend"><span class="sw s1"></span>p50 <span class="sw s2"></span>p99</div>
+        </figure>
+      </div>
+      <div class="card">
+        <h2>Key space</h2>
+        <p class="muted">Each shard owns a key range; color is the node serving it.</p>
+        <div id="keyspace" class="keyspace"></div>
+        <div id="nodes" class="nodes"></div>
+      </div>
+      <div class="card">
+        <h2>Coordinator RPCs</h2>
+        <table id="methods"><thead><tr><th>Method</th><th>Calls</th><th>Errors</th><th>Mean µs</th><th>p50 µs</th><th>p99 µs</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <section id="tab-engine" class="tab" hidden>
+      <div class="card">
+        <h2>Per-shard engine metrics</h2>
+        <p class="muted">Counters since each node started. Writes per fsync shows group commit at work. Write amplification = bytes written to SSTables (flush + compaction) ÷ bytes written by clients.</p>
+        <div class="scroll">
+          <table id="shards"><thead><tr>
+            <th>Shard</th><th>Node</th><th>Tables</th><th>Memtable</th><th>Writes</th><th>Writes/fsync</th>
+            <th>Flushes</th><th>Compactions</th><th>Stalls</th><th>Cache hit</th><th>Bloom skips</th><th>Write amp</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-query" class="tab" hidden>
+      <div class="grid2">
+        <form id="qform" class="card">
+          <h2>Run a query</h2>
+          <p class="muted">Runs the same query twice: aggregated on each shard (pushdown), and with every row sent to the coordinator.</p>
+          <label>Operation
+            <select name="op"><option>sum</option><option>count</option><option>min</option><option>max</option></select>
+          </label>
+          <div class="row">
+            <label>Start <input name="start" placeholder="(first key)" maxlength="200"></label>
+            <label>End <input name="end" placeholder="(last key)" maxlength="200"></label>
+          </div>
+          <label>Key prefix <input name="prefix" placeholder="(any)" maxlength="200"></label>
+          <button type="submit" class="primary">Run both ways</button>
+          <p id="qerr" class="err" role="alert"></p>
+        </form>
+        <div class="card">
+          <h2>Result</h2>
+          <div id="qresult" class="muted">No query yet.</div>
+        </div>
+      </div>
+      <form id="lform" class="card inline">
+        <h2>Load demo data</h2>
+        <label>Keys <input name="n" type="number" min="1" max="50000" value="20000"></label>
+        <button type="submit">Load</button>
+        <span id="lresult" class="muted"></span>
+      </form>
+      <div class="card">
+        <h2>Recent queries</h2>
+        <div class="scroll">
+          <table id="queries"><thead><tr><th>Time</th><th>Query</th><th>Pushdown</th><th>Value</th><th>Bytes moved</th><th>ms</th><th>Retries</th></tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-bench" class="tab" hidden>
+      <p id="bench-env" class="muted"></p>
+      <div class="grid2">
+        <div class="card"><h2>Group commit <span class="muted">· puts/s with fsync on</span></h2><div id="b-gc"></div></div>
+        <div class="card"><h2>Pushdown <span class="muted">· bytes moved for one SUM</span></h2><div id="b-push"></div></div>
+        <div class="card"><h2>Reads from SSTables <span class="muted">· p50 µs, lower is better</span></h2><div id="b-reads"></div></div>
+        <div class="card"><h2>Exchange <span class="muted">· cost of durability per order</span></h2><div id="b-ex"></div></div>
+      </div>
+      <div class="card"><h2>Findings</h2><ul id="b-findings"></ul></div>
+    </section>
+  </main>
+
+  <footer class="muted">
+    Source: <a href="https://github.com/Srihari87/shardline">github.com/Srihari87/shardline</a>
+  </footer>
+</body>
+</html>

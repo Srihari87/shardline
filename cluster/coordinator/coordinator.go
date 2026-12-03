@@ -69,6 +69,8 @@ type Server struct {
 	m     *kvpb.ShardMap
 	conns map[string]*grpc.ClientConn
 
+	metrics *metrics
+
 	jobMu    sync.Mutex
 	jobs     map[string]*job
 	finished []string // ids of finished jobs, oldest first
@@ -77,11 +79,17 @@ type Server struct {
 
 func New(cfg Config, meta kvpb.MetaClient) *Server {
 	cfg.defaults()
-	return &Server{cfg: cfg, meta: meta, conns: map[string]*grpc.ClientConn{}, jobs: map[string]*job{}}
+	return &Server{cfg: cfg, meta: meta, conns: map[string]*grpc.ClientConn{}, jobs: map[string]*job{},
+		metrics: newMetrics()}
 }
 
 // Close cancels running jobs and closes node connections.
 func (s *Server) Close() {
+	select {
+	case <-s.metrics.stop:
+	default:
+		close(s.metrics.stop)
+	}
 	s.jobMu.Lock()
 	for _, j := range s.jobs {
 		j.cancel()
@@ -392,6 +400,21 @@ func (s *Server) aggregateRows(ctx context.Context, sh *kvpb.Shard, q *kvpb.Quer
 // at a time, each retried on its own; partial results are merged at the end.
 // progress (optional) is called as each shard finishes.
 func (s *Server) run(ctx context.Context, q *kvpb.Query, progress func(done, total int)) (*kvpb.QueryResult, error) {
+	start := time.Now()
+	res, err := s.runQuery(ctx, q, progress)
+	rec := QueryRecord{Time: start.Unix(), Op: q.Op.String(), Start: string(q.Start), End: string(q.End),
+		Prefix: string(q.Prefix), Pushdown: q.Pushdown, Millis: float64(time.Since(start).Microseconds()) / 1000}
+	if err != nil {
+		rec.Error = status.Convert(err).Message()
+	} else {
+		rec.Value, rec.HasValue, rec.Count = res.Value, res.HasValue, res.Count
+		rec.BytesMoved, rec.Shards, rec.Retries = res.BytesMoved, res.Shards, res.Retries
+	}
+	s.metrics.recordQuery(rec)
+	return res, err
+}
+
+func (s *Server) runQuery(ctx context.Context, q *kvpb.Query, progress func(done, total int)) (*kvpb.QueryResult, error) {
 	m, err := s.shardMap(ctx)
 	if err != nil {
 		return nil, err

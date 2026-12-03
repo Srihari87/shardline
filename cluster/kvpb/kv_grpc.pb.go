@@ -166,6 +166,7 @@ const (
 	Node_Delete_FullMethodName    = "/shardline.Node/Delete"
 	Node_Scan_FullMethodName      = "/shardline.Node/Scan"
 	Node_Aggregate_FullMethodName = "/shardline.Node/Aggregate"
+	Node_Stats_FullMethodName     = "/shardline.Node/Stats"
 )
 
 // NodeClient is the client API for Node service.
@@ -178,6 +179,8 @@ type NodeClient interface {
 	Scan(ctx context.Context, in *ScanRequest, opts ...grpc.CallOption) (*ScanResponse, error)
 	// Pushdown: the aggregate runs next to the data; only a Partial travels.
 	Aggregate(ctx context.Context, in *AggregateRequest, opts ...grpc.CallOption) (*Partial, error)
+	// Engine counters for every shard on this node (for the dashboard).
+	Stats(ctx context.Context, in *StatsRequest, opts ...grpc.CallOption) (*NodeStats, error)
 }
 
 type nodeClient struct {
@@ -238,6 +241,16 @@ func (c *nodeClient) Aggregate(ctx context.Context, in *AggregateRequest, opts .
 	return out, nil
 }
 
+func (c *nodeClient) Stats(ctx context.Context, in *StatsRequest, opts ...grpc.CallOption) (*NodeStats, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NodeStats)
+	err := c.cc.Invoke(ctx, Node_Stats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeServer is the server API for Node service.
 // All implementations must embed UnimplementedNodeServer
 // for forward compatibility.
@@ -248,6 +261,8 @@ type NodeServer interface {
 	Scan(context.Context, *ScanRequest) (*ScanResponse, error)
 	// Pushdown: the aggregate runs next to the data; only a Partial travels.
 	Aggregate(context.Context, *AggregateRequest) (*Partial, error)
+	// Engine counters for every shard on this node (for the dashboard).
+	Stats(context.Context, *StatsRequest) (*NodeStats, error)
 	mustEmbedUnimplementedNodeServer()
 }
 
@@ -272,6 +287,9 @@ func (UnimplementedNodeServer) Scan(context.Context, *ScanRequest) (*ScanRespons
 }
 func (UnimplementedNodeServer) Aggregate(context.Context, *AggregateRequest) (*Partial, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Aggregate not implemented")
+}
+func (UnimplementedNodeServer) Stats(context.Context, *StatsRequest) (*NodeStats, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Stats not implemented")
 }
 func (UnimplementedNodeServer) mustEmbedUnimplementedNodeServer() {}
 func (UnimplementedNodeServer) testEmbeddedByValue()              {}
@@ -384,6 +402,24 @@ func _Node_Aggregate_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Node_Stats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeServer).Stats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Node_Stats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeServer).Stats(ctx, req.(*StatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Node_ServiceDesc is the grpc.ServiceDesc for Node service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -410,6 +446,10 @@ var Node_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Aggregate",
 			Handler:    _Node_Aggregate_Handler,
+		},
+		{
+			MethodName: "Stats",
+			Handler:    _Node_Stats_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

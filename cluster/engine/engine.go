@@ -180,3 +180,28 @@ func (d *DB) Aggregate(start, end, prefix []byte) (Partial, error) {
 	return Partial{Count: uint64(count), Numeric: uint64(numeric), Skipped: uint64(skipped),
 		Sum: int64(sum), Min: int64(mn), Max: int64(mx), BytesScanned: uint64(scanned)}, nil
 }
+
+// Stats are the engine's counters since it was opened.
+type Stats struct {
+	Writes, WalAppends, WalSyncs, Flushes, Compactions, WriteStalls uint64
+	UserBytes, FlushBytes, CompactionBytes                          uint64
+	CacheHits, CacheMisses, BloomSkips                              uint64
+	SSTables, MemtableEntries                                       uint64
+}
+
+func (d *DB) Stats() (Stats, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.p == nil {
+		return Stats{}, ErrClosed
+	}
+	var c C.shardline_stats
+	C.shardline_get_stats(d.p, &c)
+	return Stats{
+		Writes: uint64(c.writes), WalAppends: uint64(c.wal_appends), WalSyncs: uint64(c.wal_syncs),
+		Flushes: uint64(c.flushes), Compactions: uint64(c.compactions), WriteStalls: uint64(c.write_stalls),
+		UserBytes: uint64(c.user_bytes), FlushBytes: uint64(c.flush_bytes), CompactionBytes: uint64(c.compaction_bytes),
+		CacheHits: uint64(c.block_cache_hits), CacheMisses: uint64(c.block_cache_misses), BloomSkips: uint64(c.bloom_skips),
+		SSTables: uint64(c.sstables), MemtableEntries: uint64(c.memtable_entries),
+	}, nil
+}

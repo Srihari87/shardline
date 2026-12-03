@@ -1,0 +1,30 @@
+{
+  "source": "docs/results/2026-12-03-phases-2-4-container.md",
+  "environment": "Release build, GCC 13, Docker Linux VM (arm64) on an Apple M4 laptop, 100-byte values. Comparison only.",
+  "group_commit": [
+    {"backend": "pread", "one": 2501, "eight": 9753},
+    {"backend": "io_uring", "one": 2300, "eight": 7301},
+    {"backend": "io_uring_fixed", "one": 2525, "eight": 9729},
+    {"backend": "io_uring_sqpoll", "one": 2223, "eight": 9210}
+  ],
+  "sstable_reads": [
+    {"backend": "pread", "get_us": 8.6, "multiget_us": 131, "scan100_us": 59},
+    {"backend": "io_uring", "get_us": 26.7, "multiget_us": 168, "scan100_us": 148}
+  ],
+  "put_no_fsync_us": [
+    {"backend": "pread", "p50_us": 0.79},
+    {"backend": "io_uring", "p50_us": 28.4}
+  ],
+  "exchange": [
+    {"mode": "match only", "p50_us": 0.04, "per_sec": 7800000},
+    {"mode": "journal", "p50_us": 0.88, "per_sec": 658000},
+    {"mode": "journal + fsync", "p50_us": 281, "per_sec": 2258}
+  ],
+  "pushdown": {"keys": 20001, "with_bytes": 74, "without_bytes": 217810},
+  "findings": [
+    "Group commit is what makes fsync affordable: 8 writers share each fsync for about 3.9x the throughput of one.",
+    "One io_uring operation submitted and waited for costs more than a direct system call into the page cache.",
+    "Batching io_uring reads did not beat pread here: every read was a page-cache hit, so there was no device latency to hide. O_DIRECT is the next measurement.",
+    "Pushing aggregates down to the shards moved about 2,900x fewer bytes than shipping every row to the coordinator."
+  ]
+}

@@ -30,6 +30,18 @@ batched asynchronous I/O, sharding, and distributed query execution.
 Plan and what's deferred: [docs/ROADMAP.md](docs/ROADMAP.md). Design:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Dashboard
+
+![Shardline dashboard](docs/dashboard.png)
+
+`docker compose up --build -d`, then open <http://localhost:8080>: node
+health and the shard map, live request rate and latency, per-shard engine
+metrics (writes per fsync, flushes, compactions, write amplification, cache
+hit rate, bloom skips), and a query console that runs a query with and
+without pushdown side by side. Prometheus metrics are at `/metrics`.
+A static version with the recorded benchmark results is published at
+<https://srihari87.github.io/shardline/>.
+
 ## Results
 
 Release build in a Linux container (comparison only; raw numbers in

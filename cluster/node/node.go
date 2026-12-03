@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -259,4 +260,31 @@ func (s *Server) Aggregate(ctx context.Context, r *kvpb.AggregateRequest) (*kvpb
 	}
 	return &kvpb.Partial{Count: p.Count, Numeric: p.Numeric, Skipped: p.Skipped, Sum: p.Sum,
 		Min: p.Min, Max: p.Max, BytesScanned: p.BytesScanned}, nil
+}
+
+// Stats reports engine counters for every shard served here.
+func (s *Server) Stats(context.Context, *kvpb.StatsRequest) (*kvpb.NodeStats, error) {
+	if s.Faults.Down.Load() {
+		return nil, status.Error(codes.Unavailable, "node is down (fault injection)")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := &kvpb.NodeStats{Node: s.cfg.Addr}
+	if s.m != nil {
+		out.MapVersion = s.m.Version
+	}
+	for id, db := range s.dbs {
+		st, err := db.Stats()
+		if err != nil {
+			return nil, internal(err)
+		}
+		out.Shards = append(out.Shards, &kvpb.ShardStats{Shard: id, Writes: st.Writes,
+			WalAppends: st.WalAppends, WalSyncs: st.WalSyncs, Flushes: st.Flushes,
+			Compactions: st.Compactions, WriteStalls: st.WriteStalls, UserBytes: st.UserBytes,
+			FlushBytes: st.FlushBytes, CompactionBytes: st.CompactionBytes, CacheHits: st.CacheHits,
+			CacheMisses: st.CacheMisses, BloomSkips: st.BloomSkips, Sstables: st.SSTables,
+			MemtableEntries: st.MemtableEntries})
+	}
+	sort.Slice(out.Shards, func(i, j int) bool { return out.Shards[i].Shard < out.Shards[j].Shard })
+	return out, nil
 }

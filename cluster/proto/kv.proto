@@ -90,6 +90,30 @@ message Partial {
   uint64 bytes_scanned = 7;
 }
 
+message StatsRequest {}
+message ShardStats {
+  uint32 shard = 1;
+  uint64 writes = 2;
+  uint64 wal_appends = 3;
+  uint64 wal_syncs = 4;
+  uint64 flushes = 5;
+  uint64 compactions = 6;
+  uint64 write_stalls = 7;
+  uint64 user_bytes = 8;
+  uint64 flush_bytes = 9;
+  uint64 compaction_bytes = 10;
+  uint64 cache_hits = 11;
+  uint64 cache_misses = 12;
+  uint64 bloom_skips = 13;
+  uint64 sstables = 14;
+  uint64 memtable_entries = 15;
+}
+message NodeStats {
+  string node = 1;
+  uint64 map_version = 2;
+  repeated ShardStats shards = 3;
+}
+
 service Node {
   rpc Get(KeyRequest) returns (GetResponse);
   rpc Put(PutRequest) returns (Empty);
@@ -97,6 +121,8 @@ service Node {
   rpc Scan(ScanRequest) returns (ScanResponse);
   // Pushdown: the aggregate runs next to the data; only a Partial travels.
   rpc Aggregate(AggregateRequest) returns (Partial);
+  // Engine counters for every shard on this node (for the dashboard).
+  rpc Stats(StatsRequest) returns (NodeStats);
 }
 
 // ── coordinator: the client-facing API ─────────────────────────────────────

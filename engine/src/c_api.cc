@@ -145,4 +145,22 @@ int shardline_aggregate(shardline_db* db, const char* start, size_t start_len, c
   return 0;
 }
 
+void shardline_get_stats(shardline_db* db, shardline_stats* out) {
+  const shardline::DBStats st = db->db->stats();
+  out->writes = st.writes;
+  out->wal_appends = st.wal_appends;
+  out->wal_syncs = st.wal_syncs;
+  out->flushes = st.flushes;
+  out->compactions = st.compactions;
+  out->write_stalls = st.write_stalls;
+  out->user_bytes = st.user_bytes;
+  out->flush_bytes = st.flush_bytes;
+  out->compaction_bytes = st.compaction_bytes;
+  out->block_cache_hits = st.block_cache_hits;
+  out->block_cache_misses = st.block_cache_misses;
+  out->bloom_skips = st.bloom_skips;
+  out->sstables = db->db->sstable_count();
+  out->memtable_entries = db->db->memtable_entries();
+}
+
 }  // extern "C"
