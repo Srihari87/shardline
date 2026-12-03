@@ -246,6 +246,83 @@ TEST_P(SstTest, TruncatedOrForeignFileFailsOpen) {
   EXPECT_TRUE(s.IsCorruption()) << s.ToString();
 }
 
+TEST_P(SstTest, IteratorWalksEverythingInOrder) {
+  std::map<std::string, std::optional<std::string>> kv;
+  for (int i = 0; i < 3000; ++i) kv[Key(i)] = (i % 7 == 0) ? std::nullopt : std::optional(Key(i));
+  const std::string path = dir_.file("t.sst");
+  ASSERT_TRUE(Write(path, kv, /*block_size=*/512).ok());
+  auto r = Open(path);
+  ASSERT_NE(r, nullptr);
+
+  auto it = r->NewIterator();
+  ASSERT_TRUE(it->SeekToFirst().ok());
+  auto want = kv.begin();
+  while (it->Valid()) {
+    ASSERT_NE(want, kv.end());
+    ASSERT_EQ(it->key(), want->first);
+    ASSERT_EQ(it->value().has_value(), want->second.has_value());
+    if (want->second) ASSERT_EQ(*it->value(), *want->second);
+    ASSERT_TRUE(it->Next().ok());
+    ++want;
+  }
+  EXPECT_EQ(want, kv.end());
+}
+
+TEST_P(SstTest, IteratorSeek) {
+  std::map<std::string, std::optional<std::string>> kv;
+  for (int i = 0; i < 2000; i += 2) kv[Key(i)] = Key(i);  // even keys only
+  const std::string path = dir_.file("t.sst");
+  ASSERT_TRUE(Write(path, kv, /*block_size=*/256).ok());
+  auto r = Open(path);
+  ASSERT_NE(r, nullptr);
+  auto it = r->NewIterator();
+
+  ASSERT_TRUE(it->Seek(Key(500)).ok());  // present
+  ASSERT_TRUE(it->Valid());
+  EXPECT_EQ(it->key(), Key(500));
+  ASSERT_TRUE(it->Seek(Key(501)).ok());  // absent: lands on the next key
+  ASSERT_TRUE(it->Valid());
+  EXPECT_EQ(it->key(), Key(502));
+  ASSERT_TRUE(it->Seek("").ok());  // before everything
+  ASSERT_TRUE(it->Valid());
+  EXPECT_EQ(it->key(), Key(0));
+  ASSERT_TRUE(it->Seek(Key(1999)).ok());  // past the last key
+  EXPECT_FALSE(it->Valid());
+
+  // Every odd target lands on target+1, whichever block boundary it is near.
+  for (int i = 1; i < 1998; i += 2) {
+    ASSERT_TRUE(it->Seek(Key(i)).ok());
+    ASSERT_TRUE(it->Valid()) << i;
+    ASSERT_EQ(it->key(), Key(i + 1));
+  }
+}
+
+TEST_P(SstTest, IteratorOnEmptyTable) {
+  const std::string path = dir_.file("t.sst");
+  ASSERT_TRUE(Write(path, {}).ok());
+  auto r = Open(path);
+  ASSERT_NE(r, nullptr);
+  auto it = r->NewIterator();
+  ASSERT_TRUE(it->SeekToFirst().ok());
+  EXPECT_FALSE(it->Valid());
+  ASSERT_TRUE(it->Seek("a").ok());
+  EXPECT_FALSE(it->Valid());
+}
+
+TEST_P(SstTest, IteratorReportsCorruptBlock) {
+  std::map<std::string, std::optional<std::string>> kv;
+  for (int i = 0; i < 500; ++i) kv[Key(i)] = Key(i);
+  const std::string path = dir_.file("t.sst");
+  ASSERT_TRUE(Write(path, kv, 512).ok());
+  Corrupt(path, 700);  // inside the second data block
+  auto r = Open(path);
+  ASSERT_NE(r, nullptr);
+  auto it = r->NewIterator();
+  Status s = it->SeekToFirst();
+  while (s.ok() && it->Valid()) s = it->Next();
+  EXPECT_EQ(s.code(), Status::Code::kCorruption);
+}
+
 INSTANTIATE_TEST_SUITE_P(Backends, SstTest, ::testing::ValuesIn(test::AvailableBackends()),
                          [](const auto& info) { return info.param; });
 

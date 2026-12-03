@@ -86,6 +86,29 @@ Each SSTable answers found / deleted / absent with at most one block read.
 A tombstone stops the search, which is how a delete hides a value in an
 older table.
 
+### Range scans
+
+`DB::Scan(start, end, fn)` visits live keys in `[start, end)` in order. It
+opens one cursor per source (the memtable and every SSTable, each positioned
+with a seek) and merges them with a min-heap:
+
+```
+heap ordered by (key, age)          age 0 = memtable, 1 = newest table, ...
+  pop smallest  ──▶  newest version of that key
+                     ├─ value     ──▶ fn(key, value)
+                     └─ tombstone ──▶ skip
+                     then advance every other cursor sitting on the same key
+```
+
+Ties on a key are broken by age, so the first cursor popped for a key always
+holds its newest version, and older versions are skipped. An SSTable cursor
+(`SstReader::Iterator`) reads one checksum-checked block at a time, so a scan
+of 100 keys touches a handful of blocks per table, not the whole file.
+
+Limits for now: the scan holds the DB lock (writers wait until it finishes),
+and `fn` must not call back into the DB. Snapshots (phase 3) would let scans
+run without blocking writers.
+
 **Read amplification.** Until compaction exists (phase 3), every flush adds a
 table, and a key that was never written checks every one of them. The crash
 test showed this directly: with a 64 KiB memtable, 40 rounds produced ~800

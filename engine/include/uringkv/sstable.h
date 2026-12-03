@@ -104,6 +104,44 @@ class SstReader {
   uint32_t blocks() const { return static_cast<uint32_t>(index_.size()); }
   uint64_t file_size() const { return file_size_; }
 
+  // Walks entries in key order, tombstones included, reading one data block
+  // at a time (checksum-checked) as it goes. Starts unpositioned: call Seek
+  // or SeekToFirst. Must not outlive the reader. Not thread-safe.
+  class Iterator {
+   public:
+    explicit Iterator(const SstReader* reader) : r_(reader) {}
+    Iterator(const Iterator&) = delete;  // entries_ point into block_
+    Iterator& operator=(const Iterator&) = delete;
+
+    Status SeekToFirst();
+    // First entry whose key is >= target; reads at most one block (plus the
+    // next one if the target falls exactly between two blocks).
+    Status Seek(std::string_view target);
+    Status Next();  // requires Valid()
+
+    bool Valid() const { return pos_ < entries_.size(); }
+    std::string_view key() const { return entries_[pos_].key; }
+    // nullopt for a tombstone.
+    std::optional<std::string_view> value() const { return entries_[pos_].value; }
+
+   private:
+    struct Entry {
+      std::string_view key;
+      std::optional<std::string_view> value;
+    };
+    // Loads block i (or empties the iterator if i is past the last block),
+    // then skips forward past any block with no entries.
+    Status LoadBlock(size_t i);
+
+    const SstReader* r_;
+    size_t block_index_ = 0;
+    std::string block_;
+    std::vector<Entry> entries_;
+    size_t pos_ = 0;
+  };
+
+  std::unique_ptr<Iterator> NewIterator() const { return std::make_unique<Iterator>(this); }
+
  private:
   struct IndexEntry {
     std::string last_key;

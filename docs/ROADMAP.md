@@ -24,7 +24,8 @@ Goal: a correct, crash-safe engine with a pluggable I/O layer.
       (done together with the flush: a flush without it isn't crash-correct)
 - [ ] Manifest file listing live SSTables (atomic rename for updates), needed
       once compaction replaces several tables at once
-- [ ] Iterator / range scan (merge memtable and SSTables)
+- [x] Iterator / range scan: `SstReader::Iterator` + heap merge of memtable and
+      SSTables in `DB::Scan`, newest version wins, tombstones hidden
 
 Done when: data larger than memory is stored and read back correctly, and
 the crash test passes with flushes happening.
@@ -47,6 +48,7 @@ Measure: throughput and p99 for `pread` vs thread-pool `pread` vs
 
 - [ ] Bloom filters per SSTable (bits per key configurable)
 - [ ] Leveled or tiered compaction in a background thread
+- [ ] Snapshots, so scans don't hold the lock that writers need
 - [ ] Table cache: keep at most N SSTables open (LRU), so the file-descriptor
       count doesn't grow with the number of tables
 - [ ] Flush in a background thread (writers don't wait for the SSTable write)

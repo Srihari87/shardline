@@ -2,8 +2,8 @@
 //
 //   uringkv_bench --backend io_uring --ops 100000 --value-size 100 --sync 1
 //
-// Writes --ops keys, then reads them back in random order, timing every
-// operation and printing throughput and p50/p99/p99.9/max latency. See
+// Writes --ops keys, reads them back in random order, then runs range scans
+// of 100 keys from random start points, timing every operation and printing throughput and p50/p99/p99.9/max latency. See
 // docs/BENCHMARKING.md for how to get numbers worth reporting.
 
 #include <algorithm>
@@ -75,7 +75,7 @@ void Report(const char* label, std::vector<double>& lat_us, double total_s) {
     return lat_us[idx];
   };
   const double mean = std::accumulate(lat_us.begin(), lat_us.end(), 0.0) / lat_us.size();
-  std::printf("%-6s %9zu ops  %10.0f ops/s   mean %8.2f us  p50 %8.2f  p99 %8.2f  p99.9 %8.2f  max %9.2f us\n",
+  std::printf("%-7s %9zu ops  %10.0f ops/s   mean %8.2f us  p50 %8.2f  p99 %8.2f  p99.9 %8.2f  max %9.2f us\n",
               label, lat_us.size(), lat_us.size() / total_s, mean, pct(0.50), pct(0.99), pct(0.999),
               lat_us.back());
 }
@@ -151,7 +151,30 @@ int main(int argc, char** argv) {
     lat.push_back(std::chrono::duration<double, std::micro>(b - a).count());
   }
   Report("get", lat, std::chrono::duration<double>(Clock::now() - t0).count());
-  std::printf("wal=%.1f MiB\n", db->wal_bytes() / (1024.0 * 1024.0));
+
+  // Range scans of 100 consecutive keys from random start points.
+  constexpr size_t kScanLen = 100;
+  const size_t scans = std::max<size_t>(1, args.ops / kScanLen);
+  std::mt19937_64 rng(7);
+  lat.clear();
+  t0 = Clock::now();
+  for (size_t n = 0; n < scans; ++n) {
+    const size_t start = args.ops > kScanLen ? rng() % (args.ops - kScanLen) : 0;
+    size_t seen = 0;
+    const auto a = Clock::now();
+    s = db->Scan(Key(start), "", [&](std::string_view, std::string_view) {
+      return ++seen < kScanLen;
+    });
+    const auto b = Clock::now();
+    if (!s.ok() || seen != std::min(kScanLen, args.ops)) {
+      std::fprintf(stderr, "scan %zu: %s (saw %zu keys)\n", start, s.ToString().c_str(), seen);
+      return 1;
+    }
+    lat.push_back(std::chrono::duration<double, std::micro>(b - a).count());
+  }
+  Report("scan100", lat, std::chrono::duration<double>(Clock::now() - t0).count());
+  std::printf("wal=%.1f MiB sstables=%zu\n", db->wal_bytes() / (1024.0 * 1024.0),
+              db->sstable_count());
 
   db.reset();
   if (temp_dir && !args.keep) std::filesystem::remove_all(args.dir);

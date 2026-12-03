@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>
+#include <queue>
 #include <system_error>
 
 namespace uringkv {
@@ -256,6 +257,78 @@ Status DB::Get(std::string_view key, std::string* value) const {
     if (found.state == SstLookup::State::kDeleted) return Status::NotFound();
   }
   return Status::NotFound();
+}
+
+// K-way merge over the memtable and every SSTable. A min-heap orders the
+// sources by their current key, and on equal keys by age (0 = memtable,
+// then newest table to oldest), so the first source popped for a key holds
+// its newest version. Older versions of that key are then skipped.
+Status DB::Scan(std::string_view start, std::string_view end, const ScanFn& fn) const {
+  std::lock_guard<std::mutex> lock(mu_);
+
+  struct Source {
+    // memtable cursor (age 0) ...
+    decltype(memtable_)::const_iterator mem, mem_end;
+    // ... or an SSTable cursor (age >= 1)
+    std::unique_ptr<SstReader::Iterator> sst;
+
+    bool Valid() const { return sst ? sst->Valid() : mem != mem_end; }
+    std::string_view key() const { return sst ? sst->key() : std::string_view(mem->first); }
+    std::optional<std::string_view> value() const {
+      if (sst) return sst->value();
+      if (!mem->second) return std::nullopt;
+      return std::string_view(*mem->second);
+    }
+    Status Next() {
+      if (sst) return sst->Next();
+      ++mem;
+      return Status::OK();
+    }
+  };
+
+  std::vector<Source> sources(tables_.size() + 1);
+  sources[0].mem = memtable_.lower_bound(start);
+  sources[0].mem_end = memtable_.end();
+  for (size_t i = 0; i < tables_.size(); ++i) {  // tables_ is newest first
+    sources[i + 1].sst = tables_[i].reader->NewIterator();
+    Status s = sources[i + 1].sst->Seek(start);
+    if (!s.ok()) return s;
+  }
+
+  // priority_queue keeps the largest on top, so "after" means lower priority.
+  auto after = [&](size_t a, size_t b) {
+    const int c = sources[a].key().compare(sources[b].key());
+    return c != 0 ? c > 0 : a > b;
+  };
+  std::priority_queue<size_t, std::vector<size_t>, decltype(after)> heap(after);
+  for (size_t i = 0; i < sources.size(); ++i) {
+    if (sources[i].Valid()) heap.push(i);
+  }
+
+  std::string current;
+  while (!heap.empty()) {
+    const size_t i = heap.top();
+    heap.pop();
+    const std::string_view key = sources[i].key();
+    if (!end.empty() && key >= end) break;
+    if (const auto value = sources[i].value(); value.has_value()) {
+      if (!fn(key, *value)) return Status::OK();
+    }
+    current.assign(key);  // advancing an SSTable cursor invalidates key
+
+    // Advance this source and every older one sitting on the same key.
+    Status s = sources[i].Next();
+    if (!s.ok()) return s;
+    if (sources[i].Valid()) heap.push(i);
+    while (!heap.empty() && sources[heap.top()].key() == current) {
+      const size_t j = heap.top();
+      heap.pop();
+      s = sources[j].Next();
+      if (!s.ok()) return s;
+      if (sources[j].Valid()) heap.push(j);
+    }
+  }
+  return Status::OK();
 }
 
 Status DB::CountLiveKeys(size_t* count) const {
