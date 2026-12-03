@@ -85,6 +85,28 @@ eval "$(cluster/build-engine.sh)"       # builds the engine for cgo, sets CGO_LD
 cd cluster && go build -o bin/ ./cmd/...
 ```
 
+## Dashboard and metrics
+
+`shardline-coord -http 127.0.0.1:8080` serves:
+
+| Path | What |
+|---|---|
+| `/` | Dashboard: shard map and node health, live requests/s and p50/p99, per-shard engine metrics, query console (pushdown vs not), recorded benchmarks |
+| `/api/overview`, `/api/series` | The JSON behind it; nodes report engine counters through the `Node.Stats` RPC |
+| `/api/query`, `/api/load` | Run a query; load up to 50,000 demo keys |
+| `/metrics` | Prometheus histograms of coordinator RPC latency, and error counters |
+
+Latency comes from a gRPC interceptor with fixed buckets, so p50/p99 are
+accurate to one bucket. The page uses no external code; a strict Content
+Security Policy, `nosniff` and `frame-ancestors 'none'` are set, request
+bodies are capped at 4 KiB with unknown fields rejected, and all values are
+inserted as text. It has no authentication: Compose publishes it on
+localhost only.
+
+Engine metrics with Compose's 256 KiB memtables after loading 50,000 keys:
+1.2-1.4 writes per fsync (group commit across the 8 load workers), write
+amplification 3.7-5.9x, block cache hit rate 93-97%.
+
 ## Tests
 
 ```bash
@@ -106,6 +128,9 @@ coordinator over localhost TCP, and checks:
   job with the shard named, cancel stops a slow job within seconds, the job
   limit rejects extra jobs
 - 8 concurrent clients writing and querying, under `-race`
+- the dashboard API: loads, queries both ways, engine stats per shard,
+  a node going down, the metrics series, Prometheus output, security
+  headers, and rejected requests (bad JSON, unknown fields, oversized bodies)
 
 CI also boots the Compose cluster and checks query results end to end
 (`scripts/cluster-smoke.sh`).

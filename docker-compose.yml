@@ -1,6 +1,7 @@
 # A 3-node cluster: metadata service, three storage nodes, a coordinator.
 #
 #   docker compose up --build -d
+#   open http://localhost:8080                    # dashboard
 #   docker compose exec coord shardline-cli load 10000
 #   docker compose exec coord shardline-cli query sum
 #   docker compose exec coord shardline-cli query sum -no-pushdown
@@ -18,24 +19,27 @@ services:
     <<: *image
     command: shardline-meta -listen :7000 -nodes node1:7001,node2:7001,node3:7001 -splits g,n,t
 
+  # Small memtables (256 KiB) so the demo shows flushes and compactions.
   node1: &node
     <<: *image
-    command: shardline-node -listen :7001 -advertise node1:7001 -dir /data -meta meta:7000
+    command: shardline-node -listen :7001 -advertise node1:7001 -dir /data -meta meta:7000 -memtable-kb 256
     volumes: [node1:/data]
     depends_on: [meta]
   node2:
     <<: *node
-    command: shardline-node -listen :7001 -advertise node2:7001 -dir /data -meta meta:7000
+    command: shardline-node -listen :7001 -advertise node2:7001 -dir /data -meta meta:7000 -memtable-kb 256
     volumes: [node2:/data]
   node3:
     <<: *node
-    command: shardline-node -listen :7001 -advertise node3:7001 -dir /data -meta meta:7000
+    command: shardline-node -listen :7001 -advertise node3:7001 -dir /data -meta meta:7000 -memtable-kb 256
     volumes: [node3:/data]
 
   coord:
     <<: *image
-    command: shardline-coord -listen :7100 -meta meta:7000
-    ports: ["127.0.0.1:7100:7100"]
+    command: shardline-coord -listen :7100 -meta meta:7000 -http :8080
+    # dashboard: http://localhost:8080 (published on localhost only: it can
+    # write data and run queries, and has no authentication)
+    ports: ["127.0.0.1:7100:7100", "127.0.0.1:8080:8080"]
     depends_on: [meta, node1, node2, node3]
 
 volumes:

@@ -106,7 +106,10 @@ func newCluster(t *testing.T, cfg coordinator.Config) *cluster {
 	c.coord = coordinator.New(cfg, c.metaC)
 	c.cleanup = append(c.cleanup, c.coord.Close)
 	cl, caddr := listen(t)
-	serve(t, c, cl, func(s *grpc.Server) { kvpb.RegisterCoordinatorServer(s, c.coord) })
+	cs := grpc.NewServer(grpc.UnaryInterceptor(c.coord.UnaryInterceptor()))
+	kvpb.RegisterCoordinatorServer(cs, c.coord)
+	go cs.Serve(cl)
+	c.cleanup = append(c.cleanup, cs.Stop)
 	c.client = kvpb.NewCoordinatorClient(dial(t, c, caddr))
 	return c
 }

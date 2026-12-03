@@ -1,0 +1,34 @@
+name: Dashboard demo (GitHub Pages)
+
+# Publishes the dashboard UI as a static page. With no cluster behind it, it
+# shows the recorded benchmark results (demo mode). Free for public repos.
+on:
+  push:
+    branches: [main]
+    paths: ["cluster/coordinator/ui/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: cluster/coordinator/ui
+      - id: deploy
+        uses: actions/deploy-pages@v4

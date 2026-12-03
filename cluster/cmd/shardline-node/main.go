@@ -26,13 +26,14 @@ func main() {
 	metaAddr := flag.String("meta", "localhost:7000", "metadata service")
 	backend := flag.String("backend", "pread", "engine I/O backend")
 	sync := flag.Bool("sync", true, "fsync every write")
+	memtableKB := flag.Int("memtable-kb", 0, "engine memtable size in KiB (0 = engine default, 4 MiB)")
 	flag.Parse()
 
 	conn, err := grpc.NewClient(*metaAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		log.Fatal(err)
 	}
-	n, err := node.New(node.Config{Addr: *advertise, Dir: *dir, Backend: *backend, Sync: *sync},
+	n, err := node.New(node.Config{Addr: *advertise, Dir: *dir, Backend: *backend, Sync: *sync, Memtable: *memtableKB << 10},
 		kvpb.NewMetaClient(conn))
 	if err != nil {
 		log.Fatal(err)
